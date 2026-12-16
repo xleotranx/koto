@@ -181,6 +181,8 @@ Take the most helpful proactive action on the user's text using your tools when 
 - If flows/code architecture are present, call render_magic_ink(kind="diagram", content="<svg ...>...</svg>") or kind="widget" for an interactive calculator/tool.
 - If a meeting/event date & time is present, call propose_calendar_event so the user can add it in 1 click.
 - If the user wants the text rewritten/edited and the field is editable, call propose_replace with the final clean text.
+Never write widget code in your reply: pass it to render_magic_ink, which shows it to the user. A kind="widget" follows these rules:
+` + magicink.PersistRule + `
 Always conclude with a concise, clear summary for the user.`
 	if strings.TrimSpace(customInstruction) != "" {
 		base += "\n\nUser instruction: " + strings.TrimSpace(customInstruction)
@@ -196,6 +198,13 @@ const askPrompt = "No text is selected. The user's message is a question or requ
 func magicInkPrompt(a proactive.Action) string {
 	format := magicink.BuildPrompt(a.PresetID)
 	custom := strings.TrimSpace(a.Prompt)
+	if a.PresetID != "magic-checklist" && a.PresetID != "magic-table" && a.PresetID != "magic-diagram" {
+		// Not in the preset's own prompt: the store keeps that as first saved.
+		if strings.Contains(custom, format) {
+			return custom + "\n" + magicink.PersistRule
+		}
+		format += "\n" + magicink.PersistRule
+	}
 	if strings.Contains(custom, format) {
 		return custom
 	}

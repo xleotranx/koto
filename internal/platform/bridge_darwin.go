@@ -147,6 +147,10 @@ func (b *darwinBridge) CursorPos() Point {
 	return Point{X: int(x), Y: int(y)}
 }
 
+func (b *darwinBridge) SetDesktopLevel(window uintptr, desktop bool) {
+	C.koto_set_desktop_level(C.uintptr_t(window), C.bool(desktop))
+}
+
 func (b *darwinBridge) AccessibilityTrusted() bool {
 	return bool(C.koto_accessibility_trusted())
 }

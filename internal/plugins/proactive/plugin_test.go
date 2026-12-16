@@ -29,6 +29,7 @@ type fakeBridge struct {
 	openedPath   string
 	openedLine   int
 	spokenText   string
+	onDesktop    bool // what SetDesktopLevel set last
 	overlayShown bool
 }
 
@@ -53,14 +54,15 @@ func (f *fakeBridge) ReplaceText(targetID uint64, source, result string, undo bo
 func (f *fakeBridge) StartMouseMonitor(func(platform.Point, bool, platform.CapturedSelection), func()) bool {
 	return true
 }
-func (f *fakeBridge) StopMouseMonitor()           {}
-func (f *fakeBridge) SetMouseMonitorEnabled(bool) {}
-func (f *fakeBridge) SetOverlayVisible(v bool)    { f.overlayShown = v }
-func (f *fakeBridge) CursorPos() platform.Point   { return platform.Point{X: 100, Y: 100} }
-func (f *fakeBridge) AccessibilityTrusted() bool  { return true }
-func (f *fakeBridge) RequestAccessibility()       {}
-func (f *fakeBridge) ScreenCaptureTrusted() bool  { return true }
-func (f *fakeBridge) RequestScreenCapture()       {}
+func (f *fakeBridge) StopMouseMonitor()                 {}
+func (f *fakeBridge) SetMouseMonitorEnabled(bool)       {}
+func (f *fakeBridge) SetOverlayVisible(v bool)          { f.overlayShown = v }
+func (f *fakeBridge) CursorPos() platform.Point         { return platform.Point{X: 100, Y: 100} }
+func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool) { f.onDesktop = d }
+func (f *fakeBridge) AccessibilityTrusted() bool        { return true }
+func (f *fakeBridge) RequestAccessibility()             {}
+func (f *fakeBridge) ScreenCaptureTrusted() bool        { return true }
+func (f *fakeBridge) RequestScreenCapture()             {}
 func (f *fakeBridge) ScanScreenOCR(string, string) (string, error) {
 	return "scanned text", nil
 }
@@ -207,8 +209,8 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	inst.inputText = "Verify PiG integration"
 	inst.runWorkbenchAction(agAct)
 	h.Flush()
-	if inst.outputText != "Checklist ready." || len(inst.agentSteps) != 1 || !strings.Contains(inst.wbWebViewHTML, "Verify PiG") {
-		t.Fatalf("proactive-agent failed: out=%q err=%q steps=%+v htmlLen=%d", inst.outputText, inst.outputErr, inst.agentSteps, len(inst.wbWebViewHTML))
+	if inst.outputText != "Checklist ready." || !strings.Contains(inst.wbWebViewHTML, "Verify PiG") {
+		t.Fatalf("proactive-agent failed: out=%q err=%q htmlLen=%d", inst.outputText, inst.outputErr, len(inst.wbWebViewHTML))
 	}
 	if inst.conversation != nil {
 		t.Fatalf("agent run must not keep the previous action's conversation, got %+v", inst.conversation)

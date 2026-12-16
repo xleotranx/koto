@@ -46,22 +46,24 @@ Rules:
 	}
 }
 
-// RenderWidget wraps raw model output for presetID into a CSP-sandboxed standalone HTML page.
-func RenderWidget(presetID, rawOutput string, dark bool) string {
-	clean := StripCodeFence(rawOutput)
+// RenderWidget wraps raw model output for presetID into a CSP-sandboxed
+// standalone HTML page. state is what the widget kept in localStorage when it
+// was last shown, as its page reported it, or "".
+func RenderWidget(presetID, rawOutput string, dark bool, state string) string {
+	clean := ExtractWidget(rawOutput)
 	// Custom recipes may answer in either JSON form, whatever their preset.
 	if presetID != "magic-diagram" {
-		if doc, ok := renderChecklist(clean, dark); ok {
+		if doc, ok := renderChecklist(clean, dark, state); ok {
 			return doc
 		}
-		if doc, ok := renderTable(clean, dark); ok {
+		if doc, ok := renderTable(clean, dark, state); ok {
 			return doc
 		}
 	}
-	return wrapSandboxHTML(clean, dark)
+	return wrapSandboxHTML(clean, dark, state)
 }
 
-func renderChecklist(raw string, dark bool) (string, bool) {
+func renderChecklist(raw string, dark bool, state string) (string, bool) {
 	var data struct {
 		Items []ChecklistItem `json:"items"`
 	}
@@ -79,6 +81,8 @@ const items = ` + string(itemsJSON) + `;
 const listEl = document.getElementById('list');
 const progEl = document.getElementById('progress');
 const copyBtn = document.getElementById('copyBtn');
+const ticked = JSON.parse(localStorage.getItem('ticked') || 'null');
+if (ticked) items.forEach(it => { it.checked = ticked.includes(it.text); });
 function draw() {
   listEl.innerHTML = '';
   let done = 0;
@@ -89,7 +93,7 @@ function draw() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = !!it.checked;
-    cb.onchange = () => { items[idx].checked = cb.checked; draw(); };
+    cb.onchange = () => { items[idx].checked = cb.checked; localStorage.setItem('ticked', JSON.stringify(items.filter(it => it.checked).map(it => it.text))); draw(); };
     const span = document.createElement('span');
     span.textContent = it.text;
     row.appendChild(cb);
@@ -109,10 +113,10 @@ copyBtn.onclick = () => {
 };
 draw();
 </script>`
-	return wrapSandboxHTML(body, dark), true
+	return wrapSandboxHTML(body, dark, state), true
 }
 
-func renderTable(raw string, dark bool) (string, bool) {
+func renderTable(raw string, dark bool, state string) (string, bool) {
 	var data TableData
 	if err := json.Unmarshal([]byte(raw), &data); err != nil || len(data.Columns) == 0 {
 		return "", false
@@ -170,14 +174,14 @@ csvBtn.onclick = () => {
 };
 draw();
 </script>`
-	return wrapSandboxHTML(body, dark), true
+	return wrapSandboxHTML(body, dark, state), true
 }
 
 // wrapSandboxHTML returns a page that shows fragment in a sandboxed iframe. CSP
 // alone does not stop a page from navigating away with the user's text in the
 // URL. The iframe can't navigate the page, and the page's CSP gives the iframe
 // nowhere else to go.
-func wrapSandboxHTML(fragment string, dark bool) string {
+func wrapSandboxHTML(fragment string, dark bool, state string) string {
 	bg, surface, text, muted, border, accent, accentText :=
 		"#fcfbf9", "#ffffff", "#33332f", "#72726a", "#deded5", "#bd481b", "#ffffff"
 	if dark {
@@ -232,6 +236,7 @@ th { cursor: pointer; font-weight: 600; user-select: none; background: var(--bg)
 tr:last-child td { border-bottom: none; }
 svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
 </style>
+` + storageScript(state) + `
 </head>
 <body>
 ` + fragment + `
@@ -249,6 +254,7 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 </head>
 <body>
 <iframe sandbox="allow-scripts" allow="clipboard-write" srcdoc="` + html.EscapeString(widget) + `"></iframe>
+` + reportScript + `
 </body>
 </html>`
 }

@@ -421,6 +421,21 @@ void koto_cursor_pos(int *x, int *y) {
     cocoa_to_plat(p, x, y);
 }
 
+void koto_set_desktop_level(uintptr_t window, bool desktop) {
+    NSWindow *w = (__bridge NSWindow *)(void *)window;
+    if (!w) return;
+    NSWindowCollectionBehavior all = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorIgnoresCycle;
+    if (desktop) {
+        // Above the icons, whose window would take the clicks, and in place
+        // while Mission Control or Show Desktop moves the others.
+        w.collectionBehavior = all | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorFullScreenNone;
+        w.level = CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1;
+    } else {
+        w.collectionBehavior = all | NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        w.level = NSFloatingWindowLevel;
+    }
+}
+
 bool koto_accessibility_trusted(void) {
     return AXIsProcessTrusted();
 }

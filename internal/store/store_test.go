@@ -166,3 +166,28 @@ func TestEveryConnectionWaitsForLocks(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAddsWidgetsToAnOlderDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "koto.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddHistory(HistoryEntry{ActionID: "a", OutputText: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE widgets; PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SaveWidget(Widget{ID: "w", Source: "<b>"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SearchHistory("", "", false, 0); err != nil || len(got) != 1 {
+		t.Fatalf("history = %+v, %v", got, err)
+	}
+}

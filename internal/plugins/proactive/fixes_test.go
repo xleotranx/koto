@@ -2,6 +2,7 @@ package proactive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"koto/internal/agent"
 	"koto/internal/contract/proactive"
 	"koto/internal/platform"
 
@@ -55,6 +55,7 @@ type rig struct {
 	host     *kittest.Host
 	bridge   *fieldBridge
 	lastBody atomic.Value
+	answer   atomic.Value // replaces out1, out2 and so on
 }
 
 // newRig starts the plugin with a provider that answers out1, out2 and so on.
@@ -68,7 +69,12 @@ func newRig(t *testing.T) *rig {
 		body, _ := io.ReadAll(req.Body)
 		r.lastBody.Store(string(body))
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"out%d\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", n.Add(1))
+		answer, ok := r.answer.Load().(string)
+		if !ok {
+			answer = fmt.Sprintf("out%d", n.Add(1))
+		}
+		content, _ := json.Marshal(answer)
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", content)
 	}))
 	t.Cleanup(srv.Close)
 	r.h = kerneltest.New(t, r.host.New, kerneltest.Keep(&r.Plugin, func() *Plugin {
@@ -307,13 +313,12 @@ func TestCalendarResultMovesToCanvas(t *testing.T) {
 		r := newRig(t)
 		r.triggerGlobalSpotlight()
 		r.spotStage, r.spotOutput, r.spotElapsedMs = spotResult, "{}", 12
-		r.spotSteps = []agent.ToolStep{{}}
 		r.spotHasCal, r.spotCalDraft = true, proactive.CalendarDraft{Title: "Meet"}
 		if saving {
 			r.confirmSpotlightCalendar()
 		}
 		r.keepSelectionResult()
-		if !r.hasCalendar || r.calendarDraft.Title != "Meet" || r.elapsedMs != 12 || len(r.agentSteps) != 1 {
+		if !r.hasCalendar || r.calendarDraft.Title != "Meet" || r.elapsedMs != 12 {
 			t.Fatalf("saving=%v: canvas lost the result: %v %+v", saving, r.hasCalendar, r.calendarDraft)
 		}
 		if saving && (r.calTask == nil || !r.calTask.Running()) {

@@ -20,14 +20,6 @@ import (
 
 const defaultProviderID = "opencode-go"
 
-// ToolStep represents a single tool invocation observed during an agent run.
-type ToolStep struct {
-	ID     string
-	Name   string
-	Label  string
-	Status string // "running" | "done" | "error"
-}
-
 // Request configures a PiG proactive agent run.
 type Request struct {
 	BaseURL      string
@@ -48,18 +40,11 @@ type Request struct {
 	URLs []string
 }
 
-// Callbacks receives live streaming deltas and tool-execution progress.
-type Callbacks struct {
-	OnDelta func(fullText string)
-	OnSteps func(steps []ToolStep)
-}
-
 // Outcome captures the final text and any structured proactive artifacts created
 // by tools during the run.
 type Outcome struct {
 	Text         string
 	ElapsedMs    int
-	Steps        []ToolStep
 	MagicInkKind string
 	MagicInkRaw  string
 	Calendar     *proactive.CalendarDraft
@@ -79,7 +64,7 @@ func NewRunner() *Runner {
 }
 
 // Run executes req through PiG's agent loop and returns the final Outcome.
-func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, error) {
+func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	baseURL := normalizeBaseURL(req.BaseURL)
 	if strings.TrimSpace(req.APIKey) == "" && !llm.IsLocalURL(baseURL) {
 		return Outcome{}, errors.New("missing API key: configure one in Settings -> AI Provider or set OPENCODE_API_KEY")
@@ -118,15 +103,8 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 
 	var (
 		mu      sync.Mutex
-		steps   []ToolStep
 		accText strings.Builder
 	)
-	snapshotSteps := func() []ToolStep {
-		cp := make([]ToolStep, len(steps))
-		copy(cp, steps)
-		return cp
-	}
-
 	apiKey := strings.TrimSpace(req.APIKey)
 	if apiKey == "" && llm.IsLocalURL(baseURL) {
 		apiKey = "ollama"
@@ -140,51 +118,14 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 		StreamFn:     ai.StreamSimple,
 		GetAPIKey:    func(string) (string, error) { return apiKey, nil },
 		OnEvent: func(ev pigagent.AgentEvent) {
-			switch e := ev.(type) {
-			case pigagent.MessageUpdateEvent:
-				if td, ok := e.AssistantMessageEvent.(ai.TextDeltaEvent); ok && td.Delta != "" {
-					mu.Lock()
-					accText.WriteString(td.Delta)
-					snap := accText.String()
-					mu.Unlock()
-					if cb.OnDelta != nil {
-						cb.OnDelta(snap)
-					}
-				}
-			case pigagent.ToolExecutionStartEvent:
-				lbl := e.ToolLabel
-				if lbl == "" {
-					lbl = e.ToolName
-				}
+			e, ok := ev.(pigagent.MessageUpdateEvent)
+			if !ok {
+				return
+			}
+			if td, ok := e.AssistantMessageEvent.(ai.TextDeltaEvent); ok {
 				mu.Lock()
-				steps = append(steps, ToolStep{
-					ID:     e.ToolCallID,
-					Name:   e.ToolName,
-					Label:  lbl,
-					Status: "running",
-				})
-				snap := snapshotSteps()
+				accText.WriteString(td.Delta)
 				mu.Unlock()
-				if cb.OnSteps != nil {
-					cb.OnSteps(snap)
-				}
-			case pigagent.ToolExecutionEndEvent:
-				mu.Lock()
-				for i := range steps {
-					if steps[i].ID == e.ToolCallID {
-						if e.IsError {
-							steps[i].Status = "error"
-						} else {
-							steps[i].Status = "done"
-						}
-						break
-					}
-				}
-				snap := snapshotSteps()
-				mu.Unlock()
-				if cb.OnSteps != nil {
-					cb.OnSteps(snap)
-				}
 			}
 		},
 	})
@@ -212,14 +153,12 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 	if finalText == "" {
 		finalText = strings.TrimSpace(accText.String())
 	}
-	finalSteps := snapshotSteps()
 	mu.Unlock()
 
 	state.mu.Lock()
 	out := Outcome{
 		Text:         finalText,
 		ElapsedMs:    elapsed,
-		Steps:        finalSteps,
 		MagicInkKind: state.magicKind,
 		MagicInkRaw:  state.magicRaw,
 		Calendar:     state.calendar,

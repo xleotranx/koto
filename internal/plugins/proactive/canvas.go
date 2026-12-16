@@ -196,7 +196,7 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 }
 
 func (p *Plugin) hasOutcome() bool {
-	return p.running || p.outputText != "" || p.outputErr != "" || p.hasCalendar || p.wbWebViewHTML != "" || len(p.agentSteps) > 0
+	return p.running || p.outputText != "" || p.outputErr != "" || p.hasCalendar || p.wbWebViewHTML != ""
 }
 
 func (p *Plugin) showTab(tab workbenchTab) {
@@ -533,5 +533,5 @@ func (p *Plugin) previewWidget(id, label string) {
 	p.activeKind = proactive.ActionMagicInk
 	p.activeTitle = label
 	p.outputText = string(raw)
-	p.renderWorkbenchMagicInk(id, p.outputText)
+	p.renderWorkbenchMagicInk(id, p.outputText, "")
 }

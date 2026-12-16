@@ -34,6 +34,10 @@ type Bridge interface {
 	SetMouseMonitorEnabled(enabled bool)
 	SetOverlayVisible(visible bool)
 	CursorPos() Point
+	// SetDesktopLevel puts the native window behind the windows of all apps,
+	// on the desktop, or above them. Call it on the main thread, after each
+	// time the window is shown.
+	SetDesktopLevel(window uintptr, desktop bool)
 
 	AccessibilityTrusted() bool
 	RequestAccessibility()

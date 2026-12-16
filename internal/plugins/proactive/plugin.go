@@ -12,13 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"koto/internal/agent"
 	"koto/internal/contract/proactive"
 	"koto/internal/detect"
 	"koto/internal/llm"
-	"koto/internal/magicink"
 	"koto/internal/platform"
 	"koto/internal/store"
 
@@ -88,6 +86,11 @@ func WithPanel(win *mygo.Window, fit func(int, int)) Option {
 	return func(p *Plugin) { p.panel = win; p.fitPanel = fit }
 }
 
+// WithDesktop lets the user pin widgets to the desktop, in windows open makes.
+func WithDesktop(open proactive.OpenDesktopWindow) Option {
+	return func(p *Plugin) { p.openDesk = open }
+}
+
 // WithBridge injects a custom platform.Bridge (e.g. a test fake).
 func WithBridge(b platform.Bridge) Option {
 	return func(p *Plugin) { p.bridge = b }
@@ -117,6 +120,7 @@ type Plugin struct {
 	agentRunner *agent.Runner
 	headless    bool
 	fitPanel    func(width, height int)
+	openDesk    proactive.OpenDesktopWindow // nil without a desktop
 
 	db *store.Store
 
@@ -127,6 +131,7 @@ type Plugin struct {
 	setTrigger  *kernel.Setting[bool]
 	setHotkey   *kernel.Setting[string]
 	setQuickAct *kernel.Setting[string]
+	setDesk     *kernel.Setting[bool] // whether the desktop widgets show
 
 	hotkeyScope *kernel.Scope // holds the global Spotlight command
 
@@ -188,8 +193,10 @@ type Plugin struct {
 	calendarErr    string
 	wbWebView      shell.WebView
 	wbWebViewHTML  string
+	wbWidget       string // the widget wbWebView shows, as the model wrote it
+	wbState        string // what the user did in the versions of wbWidget before this one, or ""
+	deskTarget     string // the desktop widget being refined, or ""
 	wbMarkdownOpts markdown.Options
-	agentSteps     []agent.ToolStep
 
 	// Recipes editor state
 	recipeSearch  string
@@ -248,8 +255,10 @@ type Plugin struct {
 	spotTask        kernel.Task
 	spotCalTask     *kernel.Task // of this result; a later one gets its own
 	spotWebHTML     string
+	spotWidget      string // as wbWidget
+	spotState       string // as wbState
+	spotProposed    bool   // spotOutput is a rewrite the agent proposed
 	spotMarkdown    markdown.Options
-	spotSteps       []agent.ToolStep
 
 	trigSel    proactive.SelectionContext
 	trigAnchor platform.Point
@@ -257,6 +266,9 @@ type Plugin struct {
 	trigWidth  int  // what the pill needs for its label, as last laid out
 
 	ocrTask kernel.Task
+
+	desk    []*deskWidget
+	pinTask kernel.Task
 }
 
 // New returns the kernel factory for Koto's proactive plugin.
@@ -318,6 +330,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.setTrigger = kernel.NewSetting(c, "floating-trigger", true)
 	p.setHotkey = kernel.NewSetting(c, "hotkey", "alt-t")
 	p.setQuickAct = kernel.NewSetting(c, "quick-action", "magic-checklist")
+	p.setDesk = kernel.NewSetting(c, "desktop-widgets", true)
 
 	p.customBaseDraft = p.setBaseURL.Get()
 	p.customModel = p.setModel.Get()
@@ -352,6 +365,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		c.Post(func() {
 			p.loadSecretKeyAsync()
 			p.initNativeSurfaces()
+			p.restoreDesktop()
 		})
 	}
 	return nil
@@ -372,6 +386,14 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 			Keys:   []string{"cmd+shift+o"},
 			Global: "cmd+shift+o",
 			Run:    func() { p.startScreenOCR(false) },
+		})
+	}
+	if p.openDesk != nil {
+		kernel.Contribute(c, kernel.Commands, "proactive.desktop", 7, kernel.Command{
+			Title:  "Show or Hide Desktop Widgets",
+			Menu:   "View",
+			Global: "alt+shift+t",
+			Run:    p.toggleDesktop,
 		})
 	}
 	kernel.Contribute(c, kernel.Commands, "proactive.run", 3, kernel.Command{
@@ -474,6 +496,7 @@ func (p *Plugin) cleanupRuntime() {
 	p.bridge.ReleaseTarget(p.spotSel.TargetID)
 	p.bridge.ReleaseTarget(p.trigSel.TargetID)
 	p.bridge.StopSpeaking()
+	p.closeDesktop()
 	if p.wbWebView != nil {
 		p.wbWebView.Close()
 		p.wbWebView = nil
@@ -638,44 +661,6 @@ func (p *Plugin) workbenchTitle() string {
 	}
 }
 
-func (p *Plugin) runWorkbenchCurrent() {
-	if p.spotStage != spotOff {
-		if p.spotRunning {
-			p.cancelSpotlightRun()
-			p.spotStage = spotInput
-			return
-		}
-		if p.spotStage == spotInput {
-			p.submitSelection()
-		}
-		return
-	}
-	if p.running {
-		p.cancelWorkbenchRun()
-		return
-	}
-	if p.hasOutcome() && !p.viewSource {
-		if act, ok := p.findAction(p.selectedAction); ok {
-			p.runWorkbenchAction(act)
-		}
-		return
-	}
-	if !p.expanded {
-		if p.mode == ghost && strings.TrimSpace(p.instruction) != "" {
-			p.ask()
-			return
-		}
-		p.refreshWorkbenchSuggestions()
-		if actions := p.quickActions(); len(actions) > 0 {
-			actions[0].run()
-			return
-		}
-	}
-	if act, ok := p.findAction(p.selectedAction); ok {
-		p.runWorkbenchAction(act)
-	}
-}
-
 func (p *Plugin) proposeSmartActions() {
 	text := strings.TrimSpace(p.inputText)
 	if text == "" {
@@ -736,55 +721,6 @@ func (p *Plugin) requestProposals(task *kernel.Task, sel proactive.SelectionCont
 	})
 }
 
-func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
-	p.runWorkbenchAction(proposedAction(pa))
-}
-
-func proposedAction(pa proactive.ProposedAction) proactive.Action {
-	act := proactive.Action{
-		ID:         "proposed-" + strings.ToLower(strings.ReplaceAll(pa.Title, " ", "-")),
-		PresetID:   "magic-widget",
-		Name:       pa.Title,
-		Kind:       pa.Kind,
-		OutputMode: pa.OutputMode,
-		Prompt:     pa.Prompt,
-	}
-	if pa.Kind == proactive.ActionOS {
-		act.PresetID = "calendar-event"
-	}
-	return act
-}
-
-func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
-	if s.Kind == proactive.ActionOS && s.FilePath != "" {
-		p.openPath(&p.openTask, s, func(err error) {
-			if err != nil {
-				p.host.Toast(ui.Toast{Title: "Couldn't open path", Description: err.Error(), Type: native.ToastError})
-			}
-		})
-		return
-	}
-	if s.Kind == proactive.ActionLocal && s.RunLocal != nil {
-		p.cancelWorkbenchRun()
-		p.resetWorkbenchOutcome()
-		p.selectedAction = s.ActionID
-		p.activeTitle = s.Title
-		p.activeKind = proactive.ActionLocal
-		res, err := s.RunLocal(context.Background(), proactive.SelectionContext{Text: p.inputText, Source: "canvas"})
-		if err != nil {
-			p.outputErr = err.Error()
-			return
-		}
-		p.outputText = res
-		p.diffSpans = detect.WordDiff(p.inputText, res)
-		p.recordHistory(proactive.Action{ID: s.ActionID, Name: s.Title, Kind: proactive.ActionLocal}, "Canvas", p.inputText, res, "local", 0)
-		return
-	}
-	if act, ok := p.findAction(s.ActionID); ok {
-		p.runWorkbenchAction(act)
-	}
-}
-
 func (p *Plugin) openPath(task *kernel.Task, s proactive.Suggestion, done func(error)) {
 	bridge := p.bridge
 	kernel.Go(p.ctx, task, func(context.Context) (struct{}, error) {
@@ -792,273 +728,8 @@ func (p *Plugin) openPath(task *kernel.Task, s proactive.Suggestion, done func(e
 	}, func(_ struct{}, err error) { done(err) })
 }
 
-func (p *Plugin) cancelWorkbenchRun() {
-	if p.runScope != nil {
-		p.runScope.Dispose()
-		p.runScope = nil
-	}
-	p.runTask.Cancel()
-	p.runGen++
-	p.running = false
-}
-
-// resetWorkbenchOutcome clears the previous result so a new one starts clean.
-func (p *Plugin) resetWorkbenchOutcome() {
-	p.viewSource = false
-	p.running = false
-	p.outputText = ""
-	p.outputErr = ""
-	p.elapsedMs = 0
-	p.showDiff = false
-	p.diffSpans = nil
-	p.hasCalendar = false
-	p.calendarSaved = false
-	p.calendarErr = ""
-	p.calTask = nil
-	p.wbWebViewHTML = ""
-	p.agentSteps = nil
-	p.conversation = nil
-	p.followupDraft = ""
-}
-
-func (p *Plugin) runWorkbenchAction(act proactive.Action) {
-	text := strings.TrimSpace(p.inputText)
-	if text == "" {
-		p.outputErr = "Paste text or try an example first."
-		return
-	}
-	p.cancelWorkbenchRun()
-	p.runScope = p.ctx.NewScope()
-	scope := p.runScope
-	p.runGen++
-	gen := p.runGen
-
-	p.resetWorkbenchOutcome()
-	p.selectedAction = act.ID
-	p.activeTitle = act.Name
-	p.activeKind = act.Kind
-	p.running = true
-
-	if act.Kind == proactive.ActionAgent {
-		p.runWorkbenchAgent(scope, gen, act, text)
-		return
-	}
-
-	sysPrompt := BuildSystemPrompt(act, "Koto", time.Now().Format("2006-01-02"))
-	msgs := BuildMessages(sysPrompt, text, nil)
-	p.conversation = msgs
-
-	model := act.ModelOverride
-	if strings.TrimSpace(model) == "" {
-		model = p.setModel.Get()
-	}
-	baseURL := p.setBaseURL.Get()
-	apiKey := p.effectiveAPIKey()
-	client := p.llmClient
-
-	show := streamTo(scope, func(text string) {
-		if p.runGen == gen && p.running {
-			p.outputText = text
-		}
-	})
-	kernel.Go(scope, &p.runTask, func(ctx context.Context) (llmResult, error) {
-		var acc strings.Builder
-		full, ms, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, msgs), func(delta string) {
-			acc.WriteString(delta)
-			show(acc.String())
-		})
-		return llmResult{Text: full, ElapsedMs: ms}, err
-	}, func(res llmResult, err error) {
-		p.running = false
-		if err != nil {
-			p.outputErr = friendlyLLMError(err)
-			return
-		}
-		p.outputText = res.Text
-		p.elapsedMs = res.ElapsedMs
-		p.conversation = append(p.conversation, llm.Message{Role: "assistant", Content: res.Text})
-		p.diffSpans = detect.WordDiff(text, res.Text)
-		if act.Kind == proactive.ActionOS && act.PresetID == "calendar-event" {
-			if draft, ok := ParseCalendarDraft(res.Text); ok {
-				p.calendarDraft = draft
-				p.hasCalendar = true
-			}
-		}
-		if act.Kind == proactive.ActionMagicInk {
-			p.renderWorkbenchMagicInk(act.PresetID, res.Text)
-		}
-		p.autoCopyWorkbench(act)
-		_ = p.db.RecordUsage(act.ID)
-		p.reloadActions()
-		p.recordHistory(act, "Koto", text, res.Text, model, res.ElapsedMs)
-	})
-}
-
-func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, gen uint64, act proactive.Action, text string) {
-	model := act.ModelOverride
-	if strings.TrimSpace(model) == "" {
-		model = p.setModel.Get()
-	}
-	baseURL := p.setBaseURL.Get()
-	apiKey := p.effectiveAPIKey()
-	providerID := p.setPreset.Get()
-	runner := p.agentRunner
-	urls := p.allowedURLs(act, text)
-	sysPrompt := AgentSystemPrompt("Koto", time.Now().Format("2006-01-02"), false, act.Prompt)
-
-	show := streamTo(scope, func(text string) {
-		if p.runGen == gen && p.running {
-			p.outputText = text
-		}
-	})
-	kernel.Go(scope, &p.runTask, func(ctx context.Context) (agent.Outcome, error) {
-		return runner.Run(ctx, agent.Request{
-			BaseURL:      baseURL,
-			APIKey:       apiKey,
-			ProviderID:   providerID,
-			Model:        model,
-			SystemPrompt: sysPrompt,
-			UserText:     text,
-			AppName:      "Koto",
-			Writable:     false,
-			Today:        time.Now().Format("2006-01-02"),
-			EnableTools:  true,
-			Files:        allowedFilePaths(text),
-			URLs:         urls,
-		}, agent.Callbacks{
-			OnDelta: show,
-			OnSteps: func(steps []agent.ToolStep) {
-				scope.Post(func() {
-					if p.runGen == gen {
-						p.agentSteps = steps
-					}
-				})
-			},
-		})
-	}, func(out agent.Outcome, err error) {
-		p.running = false
-		if err != nil {
-			p.outputErr = friendlyLLMError(err)
-			return
-		}
-		p.agentSteps = out.Steps
-		p.outputText = out.Text
-		p.elapsedMs = out.ElapsedMs
-		if out.Replacement != "" {
-			p.outputText = out.Replacement
-			p.diffSpans = detect.WordDiff(text, out.Replacement)
-		} else {
-			p.diffSpans = detect.WordDiff(text, out.Text)
-		}
-		if out.Calendar != nil {
-			p.calendarDraft = *out.Calendar
-			p.hasCalendar = true
-		}
-		if out.MagicInkRaw != "" {
-			p.activeKind = proactive.ActionMagicInk
-			p.renderWorkbenchMagicInk(out.MagicInkKind, out.MagicInkRaw)
-		}
-		p.autoCopyWorkbench(act)
-		_ = p.db.RecordUsage(act.ID)
-		p.reloadActions()
-		p.recordHistory(act, "Koto", text, p.outputText, model, out.ElapsedMs)
-	})
-}
-
-func (p *Plugin) runWorkbenchFollowup(instruction string) {
-	q := strings.TrimSpace(instruction)
-	if q == "" || len(p.conversation) == 0 {
-		return
-	}
-	p.cancelWorkbenchRun()
-	p.runScope = p.ctx.NewScope()
-	scope := p.runScope
-	p.runGen++
-	gen := p.runGen
-
-	p.followupDraft = ""
-	p.running = true
-	p.outputErr = ""
-	p.conversation = append(p.conversation, llm.Message{Role: "user", Content: q})
-	msgs := append([]llm.Message(nil), p.conversation...)
-
-	act, _ := p.findAction(p.selectedAction)
-	kind := p.activeKind
-	if kind == "" {
-		kind = act.Kind
-	}
-	model := act.ModelOverride
-	if strings.TrimSpace(model) == "" {
-		model = p.setModel.Get()
-	}
-	baseURL := p.setBaseURL.Get()
-	apiKey := p.effectiveAPIKey()
-	client := p.llmClient
-	origInput := p.inputText
-
-	show := streamTo(scope, func(text string) {
-		if p.runGen == gen && p.running {
-			p.outputText = text
-		}
-	})
-	kernel.Go(scope, &p.runTask, func(ctx context.Context) (llmResult, error) {
-		var acc strings.Builder
-		full, ms, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, msgs), func(delta string) {
-			acc.WriteString(delta)
-			show(acc.String())
-		})
-		return llmResult{Text: full, ElapsedMs: ms}, err
-	}, func(res llmResult, err error) {
-		p.running = false
-		if err != nil {
-			p.outputErr = friendlyLLMError(err)
-			return
-		}
-		p.outputText = res.Text
-		p.elapsedMs = res.ElapsedMs
-		p.conversation = append(p.conversation, llm.Message{Role: "assistant", Content: res.Text})
-		p.diffSpans = detect.WordDiff(origInput, res.Text)
-		if kind == proactive.ActionMagicInk {
-			presetID := act.PresetID
-			if presetID == "" {
-				presetID = "magic-widget"
-			}
-			p.renderWorkbenchMagicInk(presetID, res.Text)
-		}
-		p.autoCopyWorkbench(act)
-	})
-}
-
-// autoCopyWorkbench copies the result of an action set to do so.
-func (p *Plugin) autoCopyWorkbench(act proactive.Action) {
-	if act.OutputMode != proactive.OutputCopy || p.outputText == "" {
-		return
-	}
-	if err := p.host.Copy(p.outputText); err != nil {
-		p.host.Toast(ui.Toast{Title: "Couldn't copy the result", Description: err.Error(), Type: native.ToastError})
-		return
-	}
-	p.host.Toast(ui.Toast{Title: "Copied to clipboard", Description: act.Name, Type: native.ToastSuccess})
-}
-
-func (p *Plugin) renderWorkbenchMagicInk(presetID, raw string) {
-	dark := p.isDark()
-	htmlDoc := magicink.RenderWidget(presetID, raw, dark)
-	p.wbWebViewHTML = htmlDoc
-	if p.wbWebView == nil {
-		wv, err := p.host.NewWebView()
-		if err != nil {
-			return
-		}
-		p.wbWebView = wv
-	}
-	path, err := p.writeMagicInkFile("workbench.html", htmlDoc)
-	if err == nil {
-		_ = p.wbWebView.LoadFile(path)
-	}
-}
-
-func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
+// magicInkPath names a widget page's file, in a folder it makes if need be.
+func (p *Plugin) magicInkPath(name string) (string, error) {
 	dir := p.host.DataDir()
 	if dir == "" {
 		dir = os.TempDir()
@@ -1067,7 +738,14 @@ func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(sub, name)
+	return filepath.Join(sub, name), nil
+}
+
+func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
+	path, err := p.magicInkPath(name)
+	if err != nil {
+		return "", err
+	}
 	return path, os.WriteFile(path, []byte(htmlDoc), 0o600)
 }
 
@@ -1121,20 +799,6 @@ func (p *Plugin) finishCalendarSave(task *kernel.Task, d proactive.CalendarDraft
 		return
 	}
 	*saved = true
-}
-
-func (p *Plugin) recordHistory(act proactive.Action, appName, input, output, model string, ms int) {
-	_ = p.db.AddHistory(store.HistoryEntry{
-		ActionID:   act.ID,
-		ActionName: act.Name,
-		Kind:       act.Kind,
-		SourceApp:  appName,
-		InputText:  input,
-		OutputText: output,
-		Model:      model,
-		ElapsedMs:  ms,
-	})
-	p.reloadHistory()
 }
 
 func (p *Plugin) testProviderConnection() {
@@ -1220,6 +884,8 @@ func (p *Plugin) isDark() bool {
 type llmResult struct {
 	Text      string
 	ElapsedMs int
+	// WidgetState is what the user did in the widget a follow-up replaces, or "".
+	WidgetState string
 }
 
 func friendlyLLMError(err error) string {

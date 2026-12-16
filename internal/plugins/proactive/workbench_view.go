@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"koto/internal/agent"
 	"koto/internal/contract/proactive"
 	"koto/internal/detect"
+	"koto/internal/magicink"
 	"koto/internal/store"
 
 	"github.com/xleotranx/wada-kit/contract/shell"
@@ -134,7 +134,6 @@ type panelOutput struct {
 	elapsedMs                                                         int
 	diffSpans                                                         []detect.DiffSpan
 	showDiff                                                          *bool
-	agentSteps                                                        []agent.ToolStep
 	webView                                                           shell.WebView
 	calendarDraft                                                     proactive.CalendarDraft
 	calendarErr                                                       string
@@ -142,6 +141,7 @@ type panelOutput struct {
 	markdown                                                          *markdown.Options
 	followupDraft                                                     *string
 	refine, copy                                                      func(string)
+	widget, input, state, deskTarget                                  string
 }
 
 func (p *Plugin) currentOutput() panelOutput {
@@ -149,9 +149,10 @@ func (p *Plugin) currentOutput() panelOutput {
 		return panelOutput{
 			actionID: p.spotActionID, activeTitle: p.spotTitle, activeKind: p.spotKind,
 			outputText: p.spotOutput, outputErr: p.spotErr, running: p.spotRunning, copied: p.spotCopied, elapsedMs: p.spotElapsedMs,
-			diffSpans: p.spotDiffSpans, showDiff: &p.spotShowDiff, agentSteps: p.spotSteps,
+			diffSpans: p.spotDiffSpans, showDiff: &p.spotShowDiff,
 			hasWidget: p.spotWebHTML != "", webView: p.spotWebView, markdown: &p.spotMarkdown,
 			hasCalendar: p.spotHasCal, calendarDraft: p.spotCalDraft, calendarSaved: p.spotCalSaved, calendarErr: p.spotCalErr, confirm: p.confirmSpotlightCalendar,
+			widget: p.spotWidget, input: p.spotSel.Text, state: p.spotState,
 			canRefine: len(p.spotHistory) > 0, followupDraft: &p.spotFollowup, refine: p.runSpotlightFollowup,
 			copy: func(text string) {
 				if err := p.host.Copy(text); err != nil {
@@ -165,9 +166,10 @@ func (p *Plugin) currentOutput() panelOutput {
 	return panelOutput{
 		actionID: p.selectedAction, activeTitle: p.activeTitle, activeKind: p.activeKind,
 		outputText: p.outputText, outputErr: p.outputErr, running: p.running, elapsedMs: p.elapsedMs,
-		diffSpans: p.diffSpans, showDiff: &p.showDiff, agentSteps: p.agentSteps,
+		diffSpans: p.diffSpans, showDiff: &p.showDiff,
 		hasWidget: p.wbWebViewHTML != "", webView: p.wbWebView, markdown: &p.wbMarkdownOpts,
 		hasCalendar: p.hasCalendar, calendarDraft: p.calendarDraft, calendarSaved: p.calendarSaved, calendarErr: p.calendarErr, confirm: p.confirmWorkbenchCalendar,
+		widget: p.wbWidget, input: p.inputText, state: p.wbState, deskTarget: p.deskTarget,
 		canRefine: len(p.conversation) > 0, followupDraft: &p.followupDraft, refine: p.runWorkbenchFollowup, copy: p.copyCanvasText,
 	}
 }
@@ -197,7 +199,11 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 			}
 			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine().Shrink(1).MinWidth(0)
 			if out.running {
-				ui.Text(c, "Working…").FontSize(12).TextColor(pal.Orange)
+				status := "Working…"
+				if kind == proactive.ActionMagicInk {
+					status = "Building widget…"
+				}
+				ui.Text(c, status).FontSize(12).TextColor(pal.Orange)
 			} else if out.copied {
 				ui.Icon(c, iconCheck()).Width(13).Height(13).TextColor(pal.GreenBadge).Tooltip("Copied")
 			} else if out.elapsedMs > 0 {
@@ -205,6 +211,16 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 			}
 			ui.Spacer(c)
 
+			if p.openDesk != nil && !out.running && out.webView != nil && out.widget != "" {
+				c.Key("wb-desktop")
+				label := "Pin to Desktop"
+				if slices.ContainsFunc(p.desk, func(d *deskWidget) bool { return d.ID == out.deskTarget }) {
+					label = "Update on Desktop"
+				}
+				native.Button(c, label, native.ButtonPrimary).Height(26).OnClick(func() {
+					p.pinWidget(title, out.widget, out.input, out.state, out.deskTarget, out.webView)
+				})
+			}
 			if !out.running && out.outputText != "" {
 				if len(out.diffSpans) > 0 && kind != proactive.ActionMagicInk && !out.hasCalendar {
 					c.Key("wb-diff")
@@ -228,26 +244,22 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 			return
 		}
 
-		if len(out.agentSteps) > 0 {
-			renderToolSteps(c, pal, out.agentSteps)
-		}
-
-		if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget && !out.running {
+		if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget {
 			c.Key("wb-magicink-wv")
 			out.webView.Show(c).FillWidth().Height(320)
+			if out.outputText != "" && out.outputText != out.widget { // the agent's words, or its rewrite
+				renderMarkdown(c, pal, out)
+			}
 		} else if out.hasCalendar {
 			p.renderCalendarCard(c, pal, out.calendarDraft, out.calendarSaved, out.calendarErr, out.confirm)
+		} else if kind == proactive.ActionMagicInk {
+			if !out.running && out.outputText != "" {
+				ui.Text(c, "Couldn’t open the widget.").FontSize(13).TextColor(pal.Muted)
+			}
 		} else if *out.showDiff && len(out.diffSpans) > 0 {
 			renderWordDiff(c, pal, out.diffSpans)
 		} else if out.outputText != "" {
-			th := native.MarkdownTheme(pal)
-			opts := out.markdown
-			opts.Theme = &th
-			if out.running {
-				markdown.Stream(c, out.outputText, opts)
-			} else {
-				markdown.View(c, out.outputText, opts)
-			}
+			renderMarkdown(c, pal, out)
 		}
 
 		if !out.running && out.outputText != "" && out.canRefine && !out.hasCalendar {
@@ -273,6 +285,16 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 			})
 		}
 	})
+}
+
+func renderMarkdown(c *ui.Context, pal native.Palette, out panelOutput) {
+	th := native.MarkdownTheme(pal)
+	out.markdown.Theme = &th
+	if out.running {
+		markdown.Stream(c, out.outputText, out.markdown)
+	} else {
+		markdown.View(c, out.outputText, out.markdown)
+	}
 }
 
 func (p *Plugin) renderCalendarCard(c *ui.Context, pal native.Palette, d proactive.CalendarDraft, saved bool, errMsg string, onConfirm func()) {
@@ -320,27 +342,6 @@ func renderWordDiff(c *ui.Context, pal native.Palette, spans []detect.DiffSpan) 
 	}
 	ui.Box(c).FillWidth().Padding(10).Radius(8).Background(pal.Bg).Children(func() {
 		ui.RichText(c, uiSpans...)
-	})
-}
-
-func renderToolSteps(c *ui.Context, pal native.Palette, steps []agent.ToolStep) {
-	ui.Row(c).FillWidth().Wrap().Gap(6).Padding(0, 0, 8, 0).Children(func() {
-		for _, st := range steps {
-			c.Key("step:" + st.ID)
-			col, ic := pal.Orange, iconSparkles()
-			switch st.Status {
-			case "done":
-				col, ic = pal.GreenBadge, iconCheck()
-			case "error":
-				col, ic = pal.Danger, iconClose()
-			}
-			ui.Box(c).Padding(4, 10).Radius(999).Background(pal.Raised).Border(1, pal.Hairline).Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, ic).Width(12).Height(12).TextColor(col)
-					ui.Text(c, st.Label).FontSize(11.5).FontWeight(500).TextColor(col)
-				})
-			})
-		}
 	})
 }
 
@@ -699,6 +700,14 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 				p.selectedAction = e.ActionID
 				p.activeTitle = e.ActionName
 				p.activeKind = e.Kind
+				if e.Kind == proactive.ActionMagicInk {
+					act, _ := p.findAction(e.ActionID)
+					widget := magicink.ExtractWidget(e.OutputText)
+					if act.Kind != proactive.ActionAgent { // whose words stay with it
+						p.outputText = widget
+					}
+					p.renderWorkbenchMagicInk(act.PresetID, widget, "")
+				}
 				p.lastInputHash = ""
 				p.activeTab = tabRun
 				p.host.ShowPage(workbenchPageID)

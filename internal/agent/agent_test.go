@@ -55,8 +55,6 @@ func TestRunnerMultiTurnToolLoop(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	var deltas []string
-	var stepCounts []int
 	runner := NewRunner()
 	out, err := runner.Run(context.Background(), Request{
 		BaseURL:      srv.URL,
@@ -65,9 +63,6 @@ func TestRunnerMultiTurnToolLoop(t *testing.T) {
 		SystemPrompt: "Be proactive.",
 		UserText:     "Ship PiG and meet tomorrow at 3pm",
 		EnableTools:  true,
-	}, Callbacks{
-		OnDelta: func(full string) { deltas = append(deltas, full) },
-		OnSteps: func(steps []ToolStep) { stepCounts = append(stepCounts, len(steps)) },
 	})
 	if err != nil {
 		t.Fatalf("Run error: %v", err)
@@ -75,17 +70,11 @@ func TestRunnerMultiTurnToolLoop(t *testing.T) {
 	if out.Text != "Done! Created checklist and calendar draft." {
 		t.Fatalf("out.Text = %q", out.Text)
 	}
-	if len(out.Steps) != 2 || out.Steps[0].Status != "done" || out.Steps[1].Status != "done" {
-		t.Fatalf("out.Steps = %+v", out.Steps)
-	}
 	if out.MagicInkKind != "magic-checklist" || out.MagicInkRaw == "" {
 		t.Fatalf("expected magic-checklist output, got kind=%q raw=%q", out.MagicInkKind, out.MagicInkRaw)
 	}
 	if out.Calendar == nil || out.Calendar.Title != "Launch Sync" {
 		t.Fatalf("expected calendar draft, got %+v", out.Calendar)
-	}
-	if len(deltas) == 0 || len(stepCounts) == 0 {
-		t.Fatalf("expected callbacks, deltas=%d steps=%d", len(deltas), len(stepCounts))
 	}
 }
 
@@ -95,7 +84,7 @@ func TestRunnerRejectsAnEmptyResponse(t *testing.T) {
 		_, _ = w.Write([]byte("<html>Log in to the network</html>"))
 	}))
 	defer srv.Close()
-	out, err := NewRunner().Run(context.Background(), Request{BaseURL: srv.URL, APIKey: "k", UserText: "hi"}, Callbacks{})
+	out, err := NewRunner().Run(context.Background(), Request{BaseURL: srv.URL, APIKey: "k", UserText: "hi"})
 	if err == nil {
 		t.Fatalf("Run = %+v, want an error", out)
 	}

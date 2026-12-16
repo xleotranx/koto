@@ -20,6 +20,7 @@ func (stubBridge) StopMouseMonitor()                                            
 func (stubBridge) SetMouseMonitorEnabled(bool)                                         {}
 func (stubBridge) SetOverlayVisible(bool)                                              {}
 func (stubBridge) CursorPos() Point                                                    { return Point{} }
+func (stubBridge) SetDesktopLevel(uintptr, bool)                                       {}
 func (stubBridge) AccessibilityTrusted() bool                                          { return false }
 func (stubBridge) RequestAccessibility()                                               {}
 func (stubBridge) ScreenCaptureTrusted() bool                                          { return false }
