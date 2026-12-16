@@ -253,6 +253,8 @@ type Plugin struct {
 
 	trigSel    proactive.SelectionContext
 	trigAnchor platform.Point
+	trigUpward bool // the selection lies below trigAnchor
+	trigWidth  int  // what the pill needs for its label, as last laid out
 
 	ocrTask kernel.Task
 }
@@ -336,14 +338,12 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		Render: p.stripView,
 	})
 	kernel.Contribute(c, settings.Sections, "proactive.provider", 10, settings.Section{
-		Title:       "AI Provider",
-		Description: "OpenCode Go (deepseek-v4.1-flash by default) or any OpenAI-compatible endpoint.",
-		Render:      p.settingsProviderView,
+		Title:  "AI Provider",
+		Render: p.settingsProviderView,
 	})
 	kernel.Contribute(c, settings.Sections, "proactive.capture", 20, settings.Section{
-		Title:       "Capture & Shortcuts",
-		Description: "Global Spotlight hotkey, floating selection trigger, OCR, and macOS permissions.",
-		Render:      p.settingsCaptureView,
+		Title:  "Capture & Shortcuts",
+		Render: p.settingsCaptureView,
 	})
 
 	p.registerCommands(c)

@@ -24,6 +24,9 @@ func TestEndpointNormalization(t *testing.T) {
 
 func TestStreamSSEAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-opencode-session") == "" {
+			t.Error("missing x-opencode-session header")
+		}
 		if r.Header.Get("Authorization") == "Bearer bad-key" {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))

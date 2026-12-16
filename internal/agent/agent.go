@@ -94,10 +94,11 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 	}
 
 	provider := ai.NewOpenAIProvider(ai.OpenAIConfig{
-		APIKey:     strings.TrimSpace(req.APIKey),
-		Model:      modelID,
-		BaseURL:    baseURL,
-		ProviderID: providerID,
+		APIKey:       strings.TrimSpace(req.APIKey),
+		Model:        modelID,
+		BaseURL:      baseURL,
+		ProviderID:   providerID,
+		ExtraHeaders: map[string]string{"x-opencode-session": llm.SessionID()},
 	})
 	model := &ai.Model{
 		ID:       modelID,

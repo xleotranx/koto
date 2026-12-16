@@ -5,6 +5,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,18 @@ var (
 	// ErrInvalidKey indicates the provider rejected the API key (401/403).
 	ErrInvalidKey = errors.New("invalid API key")
 )
+
+// sessionID identifies this app process to OpenCode Go routing.
+var sessionID = func() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "koto-default"
+	}
+	return hex.EncodeToString(b)
+}()
+
+// SessionID returns this process's OpenCode routing session header value.
+func SessionID() string { return sessionID }
 
 // Message is one chat turn in the request.
 type Message struct {
@@ -149,6 +163,7 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
+	httpReq.Header.Set("x-opencode-session", sessionID)
 	if req.APIKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+req.APIKey)
 	}

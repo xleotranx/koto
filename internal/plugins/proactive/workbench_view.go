@@ -38,7 +38,6 @@ func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act pro
 	// 1. Auto-detected & AI-proposed Proactive Action Cards
 	if len(p.suggestions) > 0 || len(p.proposed) > 0 || p.triageErr != "" {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, "Proactive Actions").FontSize(12).FontWeight(600).TextColor(pal.Muted)
 			if p.triageErr != "" {
 				ui.Text(c, p.triageErr).FontSize(12).TextColor(pal.Danger)
 			}
@@ -54,7 +53,7 @@ func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act pro
 					card.OnClick(func() { p.runProposedAction(paCopy) })
 					card.Children(func() {
 						ui.Column(c).Gap(2).Children(func() {
-							ui.Text(c, "AI Proposed · "+string(paCopy.Kind)).FontSize(10.5).FontWeight(600).TextColor(pal.Orange)
+							ui.Text(c, "AI").FontSize(10.5).FontWeight(600).TextColor(pal.Orange)
 							ui.Text(c, paCopy.Title).FontSize(12.5).FontWeight(600).TextColor(pal.Text)
 							ui.Text(c, paCopy.Subtitle).FontSize(11).TextColor(pal.Muted)
 						})
@@ -112,7 +111,7 @@ func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act pro
 		if len(names) > 0 {
 			sel := ui.Select(c, &selName, names).Height(30)
 			if hasAct {
-				native.Button(c, "Run ⌘↵", native.ButtonPrimary).Height(30).OnClick(func() { p.runWorkbenchAction(act) })
+				native.Button(c, "Run", native.ButtonPrimary).Tooltip("Run ⌘↵").Height(30).OnClick(func() { p.runWorkbenchAction(act) })
 			}
 			sel.OnChange(func() {
 				for _, a := range p.actions {
@@ -200,7 +199,7 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 			if out.running {
 				ui.Text(c, "Working…").FontSize(12).TextColor(pal.Orange)
 			} else if out.copied {
-				ui.Text(c, "Copied").FontSize(12).TextColor(pal.GreenBadge)
+				ui.Icon(c, iconCheck()).Width(13).Height(13).TextColor(pal.GreenBadge).Tooltip("Copied")
 			} else if out.elapsedMs > 0 {
 				ui.Text(c, fmt.Sprintf("%d ms", out.elapsedMs)).FontSize(11.5).TextColor(pal.Muted)
 			}
@@ -213,17 +212,14 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 					if *out.showDiff {
 						diffLabel = "Hide Diff"
 					}
-					native.Button(c, diffLabel, native.ButtonGhost).Height(26).Padding(0, 8).
-						OnClick(func() { *out.showDiff = !*out.showDiff })
+					iconButton(c, pal, diffLabel, iconDiff(), native.ButtonGhost, func() { *out.showDiff = !*out.showDiff })
 				}
 				c.Key("wb-speak")
-				native.Button(c, "Speak", native.ButtonGhost).Height(26).Padding(0, 8).
-					OnClick(p.speakActive)
+				iconButton(c, pal, "Speak", iconSpeak(), native.ButtonGhost, p.speakActive)
 				c.Key("wb-copy")
-				native.Button(c, "Copy", native.ButtonSecondary).Height(26).Padding(0, 10).
-					OnClick(func() {
-						out.copy(out.outputText)
-					})
+				iconButton(c, pal, "Copy", iconCopy(), native.ButtonSecondary, func() {
+					out.copy(out.outputText)
+				})
 			}
 		})
 
@@ -268,11 +264,12 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				c.Key("wb-followup")
 				box := native.TextBox(c, out.followupDraft, native.TextBoxOptions{}).
-					Width(0).Grow(1).Placeholder("Refine outcome (e.g. 'add a total row', 'make it friendlier')…")
+					Width(0).Grow(1).Placeholder("Refine…")
 				box.OnSubmit(func() { out.refine(*out.followupDraft) })
 				c.Key("wb-followup-send")
-				native.Button(c, "Refine", native.ButtonSecondary).Height(30).Padding(0, 12).
-					OnClick(func() { out.refine(*out.followupDraft) })
+				send := native.Button(c, "", native.ButtonSecondary).Label("Refine").Tooltip("Refine").Height(30).Width(34).Padding(0).Center().Shrink(0)
+				send.Children(func() { ui.Icon(c, iconSend()).Width(15).Height(15).TextColor(pal.Text) })
+				send.OnClick(func() { out.refine(*out.followupDraft) })
 			})
 		}
 	})
@@ -292,12 +289,13 @@ func (p *Plugin) renderCalendarCard(c *ui.Context, pal native.Palette, d proacti
 		if errMsg != "" {
 			ui.Text(c, errMsg).FontSize(12).TextColor(pal.Danger)
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if saved {
+				ui.Icon(c, iconCheck()).Width(14).Height(14).TextColor(pal.GreenBadge)
 				ui.Text(c, "Added to Calendar").FontSize(12.5).FontWeight(600).TextColor(pal.GreenBadge)
 			} else {
 				c.Key("cal-confirm")
-				native.Button(c, "Add to Apple Calendar", native.ButtonPrimary).Height(30).OnClick(onConfirm)
+				native.Button(c, "Add to Calendar", native.ButtonPrimary).Height(30).OnClick(onConfirm)
 			}
 		})
 	})
@@ -329,18 +327,18 @@ func renderToolSteps(c *ui.Context, pal native.Palette, steps []agent.ToolStep) 
 	ui.Row(c).FillWidth().Wrap().Gap(6).Padding(0, 0, 8, 0).Children(func() {
 		for _, st := range steps {
 			c.Key("step:" + st.ID)
-			col := pal.Orange
-			prefix := "Running "
+			col, ic := pal.Orange, iconSparkles()
 			switch st.Status {
 			case "done":
-				col = pal.GreenBadge
-				prefix = "Done: "
+				col, ic = pal.GreenBadge, iconCheck()
 			case "error":
-				col = pal.Danger
-				prefix = "Error: "
+				col, ic = pal.Danger, iconClose()
 			}
 			ui.Box(c).Padding(4, 10).Radius(999).Background(pal.Raised).Border(1, pal.Hairline).Children(func() {
-				ui.Text(c, prefix+st.Label).FontSize(11.5).FontWeight(500).TextColor(col)
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, ic).Width(12).Height(12).TextColor(col)
+					ui.Text(c, st.Label).FontSize(11.5).FontWeight(500).TextColor(col)
+				})
 			})
 		}
 	})
@@ -355,7 +353,9 @@ func (p *Plugin) recipesView(c *ui.Context) {
 				ui.Text(c, "Recipes").FontSize(16).FontWeight(600).TextColor(pal.Text)
 				ui.Spacer(c)
 				c.Key("recipe:new")
-				native.Button(c, "New", native.ButtonPrimary).Height(28).Padding(0, 12).OnClick(func() {
+				newBtn := native.Button(c, "", native.ButtonPrimary).Label("New").Tooltip("New recipe").Height(28).Width(30).Padding(0).Center().Shrink(0)
+				newBtn.Children(func() { ui.Icon(c, iconPlus()).Width(15).Height(15).TextColor(pal.Bg) })
+				newBtn.OnClick(func() {
 					p.editing = true
 					p.editIsNew = true
 					p.editErr = ""
@@ -374,7 +374,7 @@ func (p *Plugin) recipesView(c *ui.Context) {
 			})
 			c.Key("recipe:search")
 			native.TextBox(c, &p.recipeSearch, native.TextBoxOptions{LeadingIcon: iconSearch()}).
-				FillWidth().Placeholder("Filter recipes…")
+				FillWidth().Placeholder("Filter…")
 
 			cats := []string{"All", "Agent", "Magic Ink", "Living Action", "Ghost Edit", "Thinking", "Custom"}
 			ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
@@ -408,15 +408,13 @@ func (p *Plugin) recipesView(c *ui.Context) {
 							p.liveTestOut = ""
 							p.liveTestErr = ""
 						})
+						if a.Description != "" {
+							row.Tooltip(a.Description)
+						}
 						row.Children(func() {
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, actionIcon(a.Icon)).Width(15).Height(15).TextColor(pal.Orange)
-								ui.Column(c).Width(0).Grow(1).Gap(2).Children(func() {
-									ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(pal.Text).SingleLine()
-									if a.Description != "" {
-										ui.Text(c, a.Description).FontSize(11.5).TextColor(pal.Muted).SingleLine()
-									}
-								})
+								ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
 							})
 						})
 					}
@@ -426,9 +424,8 @@ func (p *Plugin) recipesView(c *ui.Context) {
 
 		ui.Scroll(c.Key("recipe-editor")).Fill().Children(func() {
 			if !p.editing {
-				ui.Column(c).Fill().Center().Padding(32).Gap(8).Children(func() {
-					ui.Text(c, "Select a recipe or create a new one").FontSize(15).FontWeight(500).TextColor(pal.Text)
-					ui.Text(c, "Customize prompts with {{app}} and {{today}}, or switch Kind to Magic Ink / Living Action.").FontSize(13).TextColor(pal.Muted)
+				ui.Column(c).Fill().Center().Padding(32).Children(func() {
+					ui.Text(c, "Select or create a recipe").FontSize(14).TextColor(pal.Muted)
 				})
 				return
 			}
@@ -464,7 +461,9 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 			ui.Spacer(c)
 			if d.PresetID != "" && !p.editIsNew {
 				c.Key("ed:reset")
-				native.Button(c, "Reset to default", native.ButtonGhost).Height(28).OnClick(func() {
+				reset := native.Button(c, "", native.ButtonGhost).Label("Reset to default").Tooltip("Reset to default").Height(28).Width(28).Padding(0).Center().Shrink(0)
+				reset.Children(func() { ui.Icon(c, iconUndo()).Width(15).Height(15).TextColor(pal.Muted) })
+				reset.OnClick(func() {
 					for _, def := range DefaultActions() {
 						if def.PresetID == d.PresetID {
 							*d = def
@@ -479,7 +478,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 			}
 			if d.PresetID == "" && !p.editIsNew {
 				c.Key("ed:delete")
-				native.Button(c, "Delete", native.ButtonGhost).Height(28).OnClick(func() {
+				iconButton(c, pal, "Delete", iconTrash(), native.ButtonGhost, func() {
 					_ = p.db.DeleteAction(d.ID)
 					p.editing = false
 					p.reloadActions()
@@ -508,7 +507,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 				sel.OnChange(func() { d.Kind = proactive.ActionKind(kindStr) })
 			})
 			ui.Column(c).Width(0).Grow(1).Gap(6).Children(func() {
-				ui.Text(c, "Output behavior").FontSize(12.5).FontWeight(500).TextColor(pal.Muted)
+				ui.Text(c, "Output").FontSize(12.5).FontWeight(500).TextColor(pal.Muted)
 				modeStr := string(d.OutputMode)
 				c.Key("ed:mode")
 				sel := ui.Select(c, &modeStr, []string{string(proactive.OutputShow), string(proactive.OutputReplace), string(proactive.OutputCopy)}).FillWidth()
@@ -517,19 +516,18 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 		})
 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, "Prompt template").FontSize(12.5).FontWeight(500).TextColor(pal.Muted)
+			ui.Text(c, "Prompt").FontSize(12.5).FontWeight(500).TextColor(pal.Muted).Tooltip("{{app}} = app name, {{today}} = date")
 			c.Key("ed:prompt")
-			native.TextBox(c, &d.Prompt, native.TextBoxOptions{Multiline: true}).FillWidth().MinHeight(120)
-			ui.Text(c, "Variables: {{app}} active application, {{today}} current date.").FontSize(11.5).TextColor(pal.Faint)
+			native.TextBox(c, &d.Prompt, native.TextBoxOptions{Multiline: true}).FillWidth().MinHeight(120).Placeholder("Use {{app}} and {{today}}")
 		})
 
 		c.Key("ed:pinned")
-		native.Checkbox(c, &d.Pinned, "Pinned in Featured & Spotlight")
+		native.Checkbox(c, &d.Pinned, "Pinned").Tooltip("Show in Spotlight and Actions")
 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, "List first in apps (comma-separated, e.g. Slack, Mail)").FontSize(12.5).FontWeight(500).TextColor(pal.Muted)
+			ui.Text(c, "App boost").FontSize(12.5).FontWeight(500).TextColor(pal.Muted).Tooltip("Apps listed first, comma-separated")
 			c.Key("ed:boost")
-			native.TextBox(c, &p.editAppBoost, native.TextBoxOptions{}).FillWidth()
+			native.TextBox(c, &p.editAppBoost, native.TextBoxOptions{}).FillWidth().Placeholder("Slack, Mail")
 		})
 
 		if p.editErr != "" {
@@ -538,7 +536,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			c.Key("ed:dup")
-			native.Button(c, "Duplicate", native.ButtonSecondary).OnClick(func() {
+			iconButton(c, pal, "Duplicate", iconCopy(), native.ButtonSecondary, func() {
 				cp := *d
 				cp.ID = fmt.Sprintf("custom-%d", time.Now().UnixMilli())
 				cp.PresetID = ""
@@ -548,7 +546,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 			})
 			ui.Spacer(c)
 			c.Key("ed:save")
-			native.Button(c, "Save Recipe", native.ButtonPrimary).OnClick(func() {
+			native.Button(c, "Save", native.ButtonPrimary).OnClick(func() {
 				if strings.TrimSpace(d.Name) == "" {
 					p.editErr = "Name is required."
 					return
@@ -575,10 +573,10 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 		ui.Column(c).FillWidth().Padding(14).Gap(8).Radius(10).
 			Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Live Test").FontSize(13).FontWeight(600).TextColor(pal.Text)
+				ui.Text(c, "Test").FontSize(13).FontWeight(600).TextColor(pal.Text)
 				ui.Spacer(c)
 				c.Key("ed:test")
-				label := "Test Prompt"
+				label := "Run"
 				if p.liveTestRun {
 					label = "Testing…"
 				}
@@ -588,7 +586,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 			})
 			c.Key("ed:test-in")
 			native.TextBox(c, &p.liveTestInput, native.TextBoxOptions{}).
-				FillWidth().Placeholder("Sample text to test this recipe…")
+				FillWidth().Placeholder("Sample text…")
 			if p.liveTestErr != "" {
 				ui.Text(c, p.liveTestErr).FontSize(12).TextColor(pal.Danger)
 			} else if p.liveTestOut != "" {
@@ -631,7 +629,7 @@ func (p *Plugin) historyView(c *ui.Context) {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			c.Key("hist:search")
 			qBox := native.TextBox(c, &p.histQuery, native.TextBoxOptions{LeadingIcon: iconSearch()}).
-				Width(0).Grow(1).Placeholder("Search history (FTS5)…")
+				Width(0).Grow(1).Placeholder("Search history…")
 			qBox.OnChange(p.reloadHistory)
 
 			c.Key("hist:filter")
@@ -650,16 +648,15 @@ func (p *Plugin) historyView(c *ui.Context) {
 			})
 
 			c.Key("hist:clear")
-			native.Button(c, "Clear unstarred", native.ButtonGhost).Height(30).OnClick(func() {
+			iconButton(c, pal, "Clear unstarred", iconTrash(), native.ButtonGhost, func() {
 				_ = p.db.ClearHistory(false)
 				p.reloadHistory()
 			})
 		})
 
 		if len(p.history) == 0 {
-			ui.Column(c).Fill().Center().Gap(6).Children(func() {
-				ui.Text(c, "No history yet").FontSize(15).FontWeight(500).TextColor(pal.Text)
-				ui.Text(c, "Every action run in Koto or Spotlight is indexed here.").FontSize(13).TextColor(pal.Muted)
+			ui.Column(c).Fill().Center().Children(func() {
+				ui.Text(c, "No history yet").FontSize(14).TextColor(pal.Muted)
 			})
 			return
 		}
@@ -681,22 +678,22 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 			if e.SourceApp != "" {
 				ui.Text(c, "· "+e.SourceApp).FontSize(11.5).TextColor(pal.Muted)
 			}
-			if e.ElapsedMs > 0 {
-				ui.Text(c, fmt.Sprintf("· %d ms", e.ElapsedMs)).FontSize(11.5).TextColor(pal.Faint)
-			}
 			ui.Spacer(c)
 
 			c.Key("hstar:" + e.ID)
-			starLbl := "Star"
+			starLbl, starIcon := "Star", iconStar()
 			if e.Starred {
-				starLbl = "Starred"
+				starLbl, starIcon = "Starred", iconStarOn()
 			}
-			native.Button(c, starLbl, native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
+			star := iconButton(c, pal, starLbl, starIcon, native.ButtonGhost, func() {
 				_, _ = p.db.ToggleStar(e.ID)
 				p.reloadHistory()
 			})
+			if e.Starred {
+				star.TextColor(pal.Orange)
+			}
 			c.Key("hrecall:" + e.ID)
-			native.Button(c, "Open", native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
+			iconButton(c, pal, "Open", iconExpand(), native.ButtonGhost, func() {
 				p.setSource(e.InputText)
 				p.outputText = e.OutputText
 				p.selectedAction = e.ActionID
@@ -707,12 +704,12 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 				p.host.ShowPage(workbenchPageID)
 			})
 			c.Key("hcopy:" + e.ID)
-			native.Button(c, "Copy", native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
+			iconButton(c, pal, "Copy", iconCopy(), native.ButtonGhost, func() {
 				_ = p.host.Copy(e.OutputText)
 				p.host.Toast(ui.Toast{Title: "Copied", Type: native.ToastSuccess})
 			})
 			c.Key("hdel:" + e.ID)
-			native.Button(c, "Delete", native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
+			iconButton(c, pal, "Delete", iconTrash(), native.ButtonGhost, func() {
 				_ = p.db.DeleteHistory(e.ID)
 				p.reloadHistory()
 			})

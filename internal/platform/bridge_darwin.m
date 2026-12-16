@@ -15,7 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 
-extern void kotoGoOnMouseSelect(int x, int y, char *text, char *appName, char *bundleID, uint64_t targetID, bool writable);
+extern void kotoGoOnMouseSelect(int x, int y, bool upward, char *text, char *appName, char *bundleID, uint64_t targetID, bool writable);
 extern void kotoGoOnClickOutside(void);
 
 static bool g_hook_enabled = true;
@@ -367,12 +367,13 @@ static void on_global_mouse(NSEvent *e) {
             if (drag_sel || dbl_sel) {
                 int x = 0, y = 0;
                 cocoa_to_plat(p, &x, &y);
+                bool upward = drag_sel && dy > 8.0; // more than a wobble along one line
                 uint64_t gen = atomic_fetch_add_explicit(&g_sel_gen, 1, memory_order_relaxed) + 1;
                 dispatch_async(selection_queue(), ^{
                     if (atomic_load_explicit(&g_sel_gen, memory_order_relaxed) != gen) return;
                     koto_selection sel = koto_capture_selection(true);
                     if (sel.text && sel.text[0] && atomic_load_explicit(&g_sel_gen, memory_order_relaxed) == gen) {
-                        kotoGoOnMouseSelect(x, y, sel.text, sel.app_name, sel.bundle_id, sel.target_id, sel.writable);
+                        kotoGoOnMouseSelect(x, y, upward, sel.text, sel.app_name, sel.bundle_id, sel.target_id, sel.writable);
                     } else {
                         koto_release_target(sel.target_id);
                     }

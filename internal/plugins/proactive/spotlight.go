@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
-	triggerWidth  = 146
-	triggerHeight = 34
+	triggerHeight   = 34
+	triggerGap      = 14  // from the pointer, to clear the line it is on
+	triggerMaxLabel = 180 // longer action names end in an ellipsis
 )
 
 // BuildLLMReq constructs a streaming llm.Request cleanly.
@@ -41,9 +43,10 @@ func (p *Plugin) initNativeSurfaces() {
 	if p.panel != nil {
 		p.ctx.OnDispose(p.panel.OnHide(p.endSelection))
 	}
+	p.trigWidth = 160 // until the first frame measures the label
 	p.trigWin = mygo.NewWindow(mygo.WindowOptions{
 		Title:             "Koto Trigger",
-		Width:             triggerWidth,
+		Width:             p.trigWidth,
 		Height:            triggerHeight,
 		Panel:             true,
 		Frameless:         true,
@@ -62,9 +65,9 @@ func (p *Plugin) initNativeSurfaces() {
 	p.initTray()
 
 	p.bridge.SetMouseMonitorEnabled(p.setTrigger.Get())
-	p.bridge.StartMouseMonitor(func(pt platform.Point, raw platform.CapturedSelection) {
+	p.bridge.StartMouseMonitor(func(pt platform.Point, upward bool, raw platform.CapturedSelection) {
 		p.ctx.Post(func() {
-			p.onMouseSelection(pt, proactive.SelectionContext{
+			p.onMouseSelection(pt, upward, proactive.SelectionContext{
 				Text:     raw.Text,
 				AppName:  raw.AppName,
 				BundleID: raw.BundleID,
@@ -149,7 +152,7 @@ func (p *Plugin) initTray() {
 	}
 }
 
-func (p *Plugin) onMouseSelection(pt platform.Point, sel proactive.SelectionContext) {
+func (p *Plugin) onMouseSelection(pt platform.Point, upward bool, sel proactive.SelectionContext) {
 	if !p.setTrigger.Get() || strings.TrimSpace(sel.Text) == "" {
 		p.bridge.ReleaseTarget(sel.TargetID)
 		return
@@ -160,19 +163,44 @@ func (p *Plugin) onMouseSelection(pt platform.Point, sel proactive.SelectionCont
 	}
 	p.bridge.ReleaseTarget(p.trigSel.TargetID)
 	p.trigSel = sel
-	p.trigAnchor = pt
-	p.showTriggerAt(pt)
+	p.trigAnchor, p.trigUpward = pt, upward
+	p.showTrigger()
 }
 
-func (p *Plugin) showTriggerAt(pt platform.Point) {
+func (p *Plugin) showTrigger() {
 	if p.trigWin == nil {
 		return
 	}
-	x, y := clampToDisplay(pt.X+10, pt.Y+14, triggerWidth, triggerHeight)
-	p.trigWin.SetPosition(x, y)
+	p.placeTrigger()
 	p.trigWin.ShowInactive()
 	p.trigWin.Invalidate()
 	p.bridge.SetOverlayVisible(true)
+}
+
+// triggerOrigin puts the pill on the side of the pointer away from the
+// selection: above it after an upward drag, else below.
+func triggerOrigin(pt platform.Point, upward bool) (x, y int) {
+	if upward {
+		return pt.X, pt.Y - triggerGap - triggerHeight
+	}
+	return pt.X + 10, pt.Y + triggerGap
+}
+
+func (p *Plugin) placeTrigger() {
+	x, y := triggerOrigin(p.trigAnchor, p.trigUpward)
+	x, y = clampToDisplay(x, y, p.trigWidth, triggerHeight)
+	p.trigWin.SetBounds(mygo.Rectangle{X: x, Y: y, Width: p.trigWidth, Height: triggerHeight})
+}
+
+// fitTrigger resizes the pill when its label needs another width.
+func (p *Plugin) fitTrigger(width int) {
+	if width == p.trigWidth {
+		return
+	}
+	p.trigWidth = width
+	if p.trigWin != nil {
+		p.ctx.Post(p.placeTrigger)
+	}
 }
 
 func (p *Plugin) hideTrigger() {
@@ -678,11 +706,18 @@ func (p *Plugin) triggerView(c *ui.Context) {
 		quickName = act.Name
 	}
 
-	root := ui.Row(c).Fill().Padding(4, 8).Gap(4).AlignItems(ui.Center).
+	const pad, btnPad, icon, gap = 4, 9, 14, 5
+	nameW, _ := c.MeasureText(0, ui.Span{Text: quickName, Size: 12, Weight: 500})
+	labelW := min(math.Ceil(float64(nameW))+1, triggerMaxLabel)
+	askBtnW := 26.0
+	quickBtnW := labelW + icon + gap + 2*btnPad
+	p.fitTrigger(int(quickBtnW + askBtnW + 2*pad + 2 + 1 + 2*2)) // border, divider, two gaps
+
+	root := ui.Row(c).Fill().Padding(4, pad).Gap(2).AlignItems(ui.Center).
 		Background(pal.PanelBg).Border(1, pal.Hairline).Radius(17)
 	root.Children(func() {
 		c.Key("trig:quick")
-		qBtn := ui.ButtonBase(c).Label(quickName).Height(26).Padding(0, 8).Radius(13).
+		qBtn := ui.ButtonBase(c).Label(quickName).Width(float32(quickBtnW)).Shrink(0).Height(26).Radius(13).
 			Center().Cursor(ui.CursorPointer)
 		if qBtn.Hovered() {
 			qBtn.Background(pal.Hover)
@@ -700,14 +735,16 @@ func (p *Plugin) triggerView(c *ui.Context) {
 			}
 		})
 		qBtn.Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconKoto()).Width(16).Height(16).TextColor(pal.Orange)
-				ui.Text(c, quickName).FontSize(12).FontWeight(500).TextColor(pal.Text).SingleLine()
+			ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconKoto()).Width(icon).Height(icon).Shrink(0).TextColor(pal.Orange)
+				ui.Text(c, quickName).FontSize(12).FontWeight(500).TextColor(pal.Text).Width(float32(labelW)).SingleLine()
 			})
 		})
 
+		ui.Box(c).Width(1).Height(14).Shrink(0).Background(pal.Hairline)
+
 		c.Key("trig:ask")
-		aBtn := ui.ButtonBase(c).Label("Ask").Height(26).Padding(0, 7).Radius(13).
+		aBtn := ui.ButtonBase(c).Label("Ask").Tooltip("Ask Koto").Width(float32(askBtnW)).Shrink(0).Height(26).Radius(13).
 			Center().Cursor(ui.CursorPointer)
 		if aBtn.Hovered() {
 			aBtn.Background(pal.Hover)
@@ -722,7 +759,7 @@ func (p *Plugin) triggerView(c *ui.Context) {
 			p.openSpotlightWithSelection(sel, pt)
 		})
 		aBtn.Children(func() {
-			ui.Text(c, "Ask").FontSize(11.5).TextColor(pal.Muted)
+			ui.Icon(c, iconSparkles()).Width(14).Height(14).TextColor(pal.Muted)
 		})
 	})
 }
@@ -743,7 +780,8 @@ func (p *Plugin) spotlightList(c *ui.Context, pal native.Palette) {
 			if p.spotTriage.Running() {
 				label = "Thinking…"
 			}
-			native.Button(c, label, native.ButtonSecondary).Disabled(p.spotTriage.Running() || strings.TrimSpace(p.spotSel.Text) == "").OnClick(p.proposeSelectionActions)
+			propose := iconButton(c, pal, label, iconSparkles(), native.ButtonSecondary, p.proposeSelectionActions)
+			propose.Disabled(p.spotTriage.Running() || strings.TrimSpace(p.spotSel.Text) == "")
 			if p.spotTriageErr != "" {
 				ui.Text(c, p.spotTriageErr).Width(0).Grow(1).FontSize(12).TextColor(pal.Danger)
 			}
@@ -772,7 +810,7 @@ func (p *Plugin) spotlightList(c *ui.Context, pal native.Palette) {
 						case rCopy.isAdHoc:
 							ui.Icon(c, iconWand()).Width(15).Height(15).TextColor(pal.Orange)
 							ui.Text(c, fmt.Sprintf("Run %q", q)).FontSize(13).FontWeight(500).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
-							ui.Text(c, "Enter").FontSize(11).TextColor(pal.Muted)
+							ui.Text(c, "↵").FontSize(12).TextColor(pal.Muted)
 						case rCopy.isSuggestion:
 							ui.Icon(c, iconZap()).Width(15).Height(15).TextColor(pal.GreenBadge)
 							ui.Column(c).Width(0).Grow(1).Gap(1).Children(func() {
@@ -922,28 +960,42 @@ func (p *Plugin) submitSelection() {
 }
 
 func (p *Plugin) pinButton(c *ui.Context) {
-	label := "Pin"
+	pal := native.PaletteFor(c)
+	label, icon := "Pin", iconPin()
 	if p.spotPinned {
-		label = "Pinned"
+		label, icon = "Pinned", iconStarOn()
 	}
-	native.Button(c, label, native.ButtonGhost).Height(26).Padding(0, 7).OnClick(func() {
+	b := iconButton(c, pal, label, icon, native.ButtonGhost, func() {
 		p.spotPinned = !p.spotPinned
 		p.syncOverlayFlag()
 	})
+	if p.spotPinned {
+		b.TextColor(pal.Orange)
+	}
 }
 
 func (p *Plugin) undoButton(c *ui.Context) {
-	label := "Undo Replace"
+	pal := native.PaletteFor(c)
+	label, tooltip := "Undo Replace", "Undo Replace"
 	if p.spotEditFailed {
-		label = "Text changed, can't undo"
+		label, tooltip = "Text changed, can't undo", "Text changed, can't undo"
 	}
-	native.Button(c, label, native.ButtonSecondary).Height(28).Padding(0, 12).OnClick(func() { p.applySpotlightReplace(true) })
+	b := native.Button(c, "", native.ButtonSecondary).Label(label).Tooltip(tooltip).Height(28).Padding(0, 9).Center().Shrink(0)
+	b.Children(func() {
+		color := pal.Text
+		if p.spotEditFailed {
+			color = pal.Danger
+		}
+		ui.Icon(c, iconUndo()).Width(15).Height(15).TextColor(color)
+	})
+	b.OnClick(func() { p.applySpotlightReplace(true) })
 }
 
 func (p *Plugin) selectionControls(c *ui.Context) {
+	pal := native.PaletteFor(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
 		if p.spotRunning {
-			native.Button(c, "Stop", native.ButtonSecondary).OnClick(func() { p.cancelSpotlightRun(); p.spotStage = spotInput })
+			iconButton(c, pal, "Stop", iconStop(), native.ButtonSecondary, func() { p.cancelSpotlightRun(); p.spotStage = spotInput })
 		} else {
 			if p.spotApplied != "" {
 				p.undoButton(c)
@@ -954,9 +1006,9 @@ func (p *Plugin) selectionControls(c *ui.Context) {
 				}
 				native.Button(c, label, native.ButtonPrimary).OnClick(func() { p.applySpotlightReplace(false) })
 			}
-			native.Button(c, "Edit source", native.ButtonGhost).OnClick(func() { p.spotStage = spotInput; p.spotFocus = true })
+			iconButton(c, pal, "Edit source", iconPen(), native.ButtonGhost, func() { p.spotStage = spotInput; p.spotFocus = true })
 			if p.spotOutput != "" {
-				native.Button(c, "Canvas", native.ButtonGhost).OnClick(p.keepSelectionResult)
+				iconButton(c, pal, "Canvas", iconExpand(), native.ButtonGhost, p.keepSelectionResult)
 			}
 		}
 		ui.Spacer(c)

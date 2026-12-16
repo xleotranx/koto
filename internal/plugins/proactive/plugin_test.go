@@ -50,7 +50,7 @@ func (f *fakeBridge) ReplaceText(targetID uint64, source, result string, undo bo
 	f.lastResult = result
 	return true
 }
-func (f *fakeBridge) StartMouseMonitor(func(platform.Point, platform.CapturedSelection), func()) bool {
+func (f *fakeBridge) StartMouseMonitor(func(platform.Point, bool, platform.CapturedSelection), func()) bool {
 	return true
 }
 func (f *fakeBridge) StopMouseMonitor()           {}
@@ -248,7 +248,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 		{"strip", inst.stripView, 900, 44},
 		{"run-active", inst.workbenchView, 1000, 700},
 		{"spotlight", inst.runView, 600, 341},
-		{"trigger", inst.triggerView, triggerWidth, triggerHeight},
+		{"trigger", inst.triggerView, 220, triggerHeight},
 		{"provider", inst.settingsProviderView, 680, 500},
 		{"capture", inst.settingsCaptureView, 680, 500},
 	} {

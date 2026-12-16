@@ -130,26 +130,20 @@ func (p *Plugin) runView(c *ui.Context) {
 	spot := p.spotStage != spotOff
 	key := "wb-run"
 	result := p.hasOutcome() && !p.viewSource
-	kind := p.activeKind
 	if spot {
 		key = "spot-run"
 		result = p.spotStage == spotResult
-		kind = p.spotKind
 	} else {
 		p.refreshWorkbenchSuggestions()
 	}
 	ui.Scroll(c.Key(key)).Fill().Children(func() {
 		content := ui.Column(c.Key("panel-body")).FillWidth().Padding(12, 0, 0, 0)
 		if p.fitPanel != nil {
-			width := 600
-			if p.expanded || (result && kind != proactive.ActionLocal) {
-				width = 720
-			}
 			// Measure the intrinsic content inside the scroll view, including the
 			// shell's 40-point drag strip and eight-point bottom inset.
 			fit := p.fitPanel
 			content.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-				fit(width, min(740, int(math.Ceil(float64(r.H)))+48))
+				fit(proactive.PanelWidth, min(740, int(math.Ceil(float64(r.H)))+48))
 			})
 		}
 		content.Children(func() {
@@ -184,9 +178,9 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 			p.selectionControls(c)
 			return
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if p.running {
-				native.Button(c, "Stop", native.ButtonSecondary).OnClick(p.cancelWorkbenchRun)
+				iconButton(c, pal, "Stop", iconStop(), native.ButtonSecondary, p.cancelWorkbenchRun)
 				return
 			}
 			if p.outputText != "" && p.outputErr == "" && (p.activeKind == proactive.ActionAI || p.activeKind == proactive.ActionLocal) {
@@ -196,7 +190,7 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 					p.undoSource = old
 				})
 			}
-			native.Button(c, "Edit source", native.ButtonGhost).OnClick(func() { p.viewSource = true })
+			iconButton(c, pal, "Edit source", iconPen(), native.ButtonGhost, func() { p.viewSource = true })
 		})
 	})
 }
@@ -259,7 +253,7 @@ func (p *Plugin) stripView(c *ui.Context) {
 		p.hideSpotlight()
 	}
 	if !main && p.fitPanel != nil {
-		p.fitPanel(940, 680)
+		p.fitPanel(proactive.PanelWidth, 680)
 	}
 	ui.Row(c).Fill().Gap(4).AlignItems(ui.Center).Children(func() {
 		brand := ui.ButtonBase(c.Key("koto-menu")).Label("Koto menu").Height(34).Padding(0, 6).Radius(8).Cursor(ui.CursorPointer).Menu(p.panelMenu)
@@ -270,15 +264,16 @@ func (p *Plugin) stripView(c *ui.Context) {
 			ui.Row(c).FillHeight().Gap(5).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconKoto()).Width(25).Height(25).TextColor(pal.Orange)
 				ui.Text(c, "Koto").FontSize(18).FontWeight(650).TextColor(pal.Text)
-				ui.Text(c, "▾").FontSize(11).TextColor(pal.Muted)
+				ui.Icon(c, iconDown()).Width(11).Height(11).TextColor(pal.Muted)
 			})
 		})
 		ui.Spacer(c)
 		if main {
+			icons := []*ui.SVG{iconPen(), iconZap(), iconWand()}
 			ui.Row(c).Padding(3).Gap(2).Radius(12).Background(pal.Hover).Border(1, pal.Hairline).Children(func() {
 				for i, label := range []string{"Ghost Edit", "Living Actions", "Magic Ink"} {
 					mode := canvasMode(i)
-					b := ui.ButtonBase(c.Key("mode:"+label)).Label(label).Height(30).Padding(0, 11).Radius(8).Center().Cursor(ui.CursorPointer)
+					b := ui.ButtonBase(c.Key("mode:" + label)).Label(label).Tooltip(label).Width(34).Height(30).Padding(0).Radius(8).Center().Cursor(ui.CursorPointer)
 					color := pal.Muted
 					if mode == p.mode {
 						color = pal.Text
@@ -299,28 +294,27 @@ func (p *Plugin) stripView(c *ui.Context) {
 							}
 						}
 					})
-					b.Children(func() { ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(color) })
+					b.Children(func() { ui.Icon(c, icons[i]).Width(16).Height(16).TextColor(color) })
 				}
 			})
 		} else {
-			native.Button(c, "‹  Back to Actions", native.ButtonGhost).Height(30).OnClick(func() { p.showTab(tabRun) })
+			back := native.Button(c, "", native.ButtonGhost).Label("‹  Back to Actions").Tooltip("Actions").Height(30).Padding(0, 8).Center().Shrink(0)
+			back.Children(func() { ui.Icon(c, iconBack()).Width(16).Height(16).TextColor(pal.Text) })
+			back.OnClick(func() { p.showTab(tabRun) })
 		}
 		ui.Spacer(c)
-		dark := c.Theme().Dark
-		theme := "☾"
+		themeIcon := iconMoon()
 		if c.Theme().Dark {
-			theme = "☀"
+			themeIcon = iconSun()
 		}
-		native.Button(c, theme, native.ButtonGhost).Label("Switch appearance").Width(32).Padding(0).OnClick(func() {
-			if dark {
+		iconButton(c, pal, "Switch appearance", themeIcon, native.ButtonGhost, func() {
+			if c.Theme().Dark {
 				p.host.SetAppearance("light")
 			} else {
 				p.host.SetAppearance("dark")
 			}
 		})
-		closeBtn := ui.ButtonBase(c).Label("Hide Koto").Width(28).Height(28).Center().Cursor(ui.CursorPointer)
-		closeBtn.OnClick(func() { p.hideSpotlight() })
-		closeBtn.Children(func() { ui.Icon(c, iconClose()).Width(16).Height(16).TextColor(pal.Muted) })
+		iconButton(c, pal, "Hide Koto", iconClose(), native.ButtonGhost, p.hideSpotlight)
 	})
 }
 
@@ -344,34 +338,34 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 					if p.spotApplied != "" {
 						p.undoButton(c)
 					} else if p.spotSel.Writable {
-						ui.Text(c, "Replaceable").FontSize(11).TextColor(pal.GreenBadge)
+						ui.Icon(c, iconCheck()).Width(13).Height(13).TextColor(pal.GreenBadge).Tooltip("Replaceable")
 					}
 					p.pinButton(c)
 				}
 				if !spot && p.viewSource {
-					native.Button(c, "Result", native.ButtonGhost).Height(26).OnClick(func() { p.viewSource = false })
+					iconButton(c, pal, "Result", iconEye(), native.ButtonGhost, func() { p.viewSource = false })
 				}
 				if !spot && p.undoSource != "" {
-					native.Button(c, "Undo", native.ButtonGhost).Height(26).OnClick(func() { setSource(p.undoSource) })
+					iconButton(c, pal, "Undo", iconUndo(), native.ButtonGhost, func() { setSource(p.undoSource) })
 				}
 				if !spot && p.mode == ghost && *text == "" {
-					native.Button(c, "Try example", native.ButtonGhost).Height(26).Padding(0, 7).OnClick(func() {
+					iconButton(c, pal, "Try example", iconBulb(), native.ButtonGhost, func() {
 						setSource("Hey team, I just wanted to check in and see if we could possibly move tomorrow’s design review to Friday afternoon. Let me know what you think!")
 					})
 				}
 				if !p.headless && mygo.App.IsReady() {
-					native.Button(c, "Paste", native.ButtonGhost).Height(26).Padding(0, 7).OnClick(func() {
+					iconButton(c, pal, "Paste", iconPaste(), native.ButtonGhost, func() {
 						if text := mygo.Clipboard.ReadText(); strings.TrimSpace(text) != "" {
 							setSource(text)
 						}
 					})
 				}
 				if *text != "" {
-					native.Button(c, "Copy", native.ButtonGhost).Height(26).Padding(0, 7).OnClick(func() { p.copyCanvasText(*text) })
-					native.Button(c, "Clear", native.ButtonGhost).Height(26).Padding(0, 7).OnClick(func() { setSource("") })
+					iconButton(c, pal, "Copy", iconCopy(), native.ButtonGhost, func() { p.copyCanvasText(*text) })
+					iconButton(c, pal, "Clear", iconClose(), native.ButtonGhost, func() { setSource("") })
 				}
 			})
-			hint := []string{"Paste a draft or select text anywhere with " + p.hotkeyHint() + "…", "Paste a link, JSON, token, file path or meeting note…", "Paste tasks, data or a description of a widget…"}[p.mode]
+			hint := []string{"Paste or select text (" + p.hotkeyHint() + ")…", "Paste a link, JSON, token, or note…", "Paste tasks or data…"}[p.mode]
 			// Bound measurement for large pastes. Text beyond the visible area
 			// stays available through the editor's own scrolling.
 			height := float32(190)
@@ -417,11 +411,13 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 				})
 			}
 			ui.Spacer(c)
+			moreIcon := iconDown()
 			label := "More"
 			if p.expanded {
+				moreIcon = iconUp()
 				label = "Less"
 			}
-			native.Button(c, label, native.ButtonGhost).Padding(0, 8).OnClick(func() {
+			iconButton(c, pal, label, moreIcon, native.ButtonGhost, func() {
 				p.expanded = !p.expanded
 				if spot {
 					p.spotFocus = true
@@ -434,12 +430,13 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 
 func (p *Plugin) moreView(c *ui.Context, pal native.Palette) {
 	ui.Column(c).FillWidth().Padding(0, 20, 16, 20).Gap(10).Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			label := "Propose smart actions"
 			if p.triaging {
 				label = "Thinking…"
 			}
-			native.Button(c, label, native.ButtonSecondary).Disabled(p.triaging).OnClick(p.proposeSmartActions)
+			propose := iconButton(c, pal, label, iconSparkles(), native.ButtonSecondary, p.proposeSmartActions)
+			propose.Disabled(p.triaging)
 			if a, ok := p.findAction("proactive-agent"); ok {
 				native.Button(c, "Run Agent", native.ButtonSecondary).OnClick(func() { p.runWorkbenchAction(a) })
 			}
@@ -453,11 +450,11 @@ func (p *Plugin) askView(c *ui.Context, pal native.Palette) {
 	ui.Row(c).FillWidth().BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Padding(10, 14).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, iconSparkles()).Width(20).Height(20).TextColor(pal.Orange)
 		query, send := &p.instruction, p.ask
-		key, hint := "ask", "Ask Koto to edit…"
+		key, hint := "ask", "Ask Koto…"
 		spot := p.spotStage == spotInput
 		if spot {
 			query, send = &p.spotQuery, p.submitSelection
-			key, hint = "spot:query", "Ask Koto or search actions…"
+			key, hint = "spot:query", "Ask or search…"
 		}
 		box := ui.TextInputBase(c.Key(key), query).Width(0).Grow(1).Height(32).FontSize(16).TextColor(pal.Text).Placeholder(hint).OnSubmit(send)
 		if spot {
@@ -469,13 +466,14 @@ func (p *Plugin) askView(c *ui.Context, pal native.Palette) {
 			box.OnShortcut(0, ui.KeyDown, func() { p.stepSelection(1) })
 			box.OnShortcut(0, ui.KeyUp, func() { p.stepSelection(-1) })
 		}
-		native.Button(c, "↑", native.ButtonPrimary).Label("Send").Radius(17).Padding(0).Width(34).Height(34).Disabled(strings.TrimSpace(*query) == "" || !spot && strings.TrimSpace(p.inputText) == "").OnClick(send)
+		sendBtn := native.Button(c, "", native.ButtonPrimary).Label("Send").Tooltip("Send").Radius(17).Padding(0).Width(34).Height(34).Center().Shrink(0).Disabled(strings.TrimSpace(*query) == "" || !spot && strings.TrimSpace(p.inputText) == "")
+		sendBtn.Children(func() { ui.Icon(c, iconSend()).Width(15).Height(15).TextColor(pal.Bg) })
+		sendBtn.OnClick(send)
 	})
 }
 
 func (p *Plugin) exampleView(c *ui.Context, pal native.Palette) {
-	ui.Row(c).FillWidth().BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Padding(10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Examples").FontSize(13).TextColor(pal.Muted)
+	ui.Row(c).FillWidth().BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Padding(10, 14).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		for _, d := range []struct {
 			mode            canvasMode
 			label, id, text string

@@ -23,7 +23,7 @@ import (
 
 type darwinBridge struct {
 	mu             sync.RWMutex
-	onMouseSelect  func(Point, CapturedSelection)
+	onMouseSelect  func(Point, bool, CapturedSelection)
 	onClickOutside func()
 }
 
@@ -39,7 +39,7 @@ func newBridge() Bridge {
 }
 
 //export kotoGoOnMouseSelect
-func kotoGoOnMouseSelect(x C.int, y C.int, text *C.char, appName *C.char, bundleID *C.char, targetID C.uint64_t, writable C.bool) {
+func kotoGoOnMouseSelect(x C.int, y C.int, upward C.bool, text *C.char, appName *C.char, bundleID *C.char, targetID C.uint64_t, writable C.bool) {
 	activeMu.RLock()
 	b := activeDarwin
 	activeMu.RUnlock()
@@ -65,7 +65,7 @@ func kotoGoOnMouseSelect(x C.int, y C.int, text *C.char, appName *C.char, bundle
 	if bundleID != nil {
 		sel.BundleID = C.GoString(bundleID)
 	}
-	cb(Point{X: int(x), Y: int(y)}, sel)
+	cb(Point{X: int(x), Y: int(y)}, bool(upward), sel)
 }
 
 //export kotoGoOnClickOutside
@@ -117,7 +117,7 @@ func (b *darwinBridge) ReplaceText(targetID uint64, source, result string, undo 
 	return bool(C.koto_replace_text(C.uint64_t(targetID), cs, cr, C.bool(undo)))
 }
 
-func (b *darwinBridge) StartMouseMonitor(onSelect func(Point, CapturedSelection), onClickOutside func()) bool {
+func (b *darwinBridge) StartMouseMonitor(onSelect func(Point, bool, CapturedSelection), onClickOutside func()) bool {
 	b.mu.Lock()
 	b.onMouseSelect = onSelect
 	b.onClickOutside = onClickOutside

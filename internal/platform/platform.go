@@ -27,7 +27,9 @@ type Bridge interface {
 	ReleaseTarget(targetID uint64)
 	ReplaceText(targetID uint64, source, result string, undo bool) bool
 
-	StartMouseMonitor(onSelect func(pt Point, sel CapturedSelection), onClickOutside func()) bool
+	// StartMouseMonitor reports selections made with the mouse. upward says the
+	// drag ended above where it began, so the selection lies below pt.
+	StartMouseMonitor(onSelect func(pt Point, upward bool, sel CapturedSelection), onClickOutside func()) bool
 	StopMouseMonitor()
 	SetMouseMonitorEnabled(enabled bool)
 	SetOverlayVisible(visible bool)

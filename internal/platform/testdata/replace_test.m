@@ -52,7 +52,7 @@ static AXError fake_is_settable(AXUIElementRef elem, CFStringRef name, Boolean *
 #include "../bridge_darwin.m"
 #include "../clipboard_darwin.m"
 
-void kotoGoOnMouseSelect(int x, int y, char *text, char *app, char *bundle, uint64_t target, bool writable) {}
+void kotoGoOnMouseSelect(int x, int y, bool upward, char *text, char *app, char *bundle, uint64_t target, bool writable) {}
 void kotoGoOnClickOutside(void) {}
 
 static int failures = 0;
