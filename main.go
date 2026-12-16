@@ -1,28 +1,17 @@
 package main
 
 import (
+	"koto/internal/panel"
 	"koto/internal/plugins/proactive"
 
+	"github.com/egoist/mygo"
+	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/plugins/inspector"
 	"github.com/xleotranx/wada-kit/plugins/settings"
-	"github.com/xleotranx/wada-kit/shell"
 )
 
-var kotoApp = shell.App{
-	Name:      "Koto",
-	Folder:    "koto",
-	Env:       "KOTO",
-	Width:     1040,
-	Height:    720,
-	MinWidth:  760,
-	MinHeight: 520,
-	Menus:     []string{"File", "Actions", "View", "Help"},
-}
-
 func main() {
-	shell.Run(kotoApp,
-		proactive.New(),
-		inspector.New,
-		settings.New,
-	)
+	panel.Run(func(win *mygo.Window, fit func(int, int)) []kernel.Factory {
+		return []kernel.Factory{proactive.New(proactive.WithPanel(win, fit)), inspector.New, settings.New}
+	})
 }

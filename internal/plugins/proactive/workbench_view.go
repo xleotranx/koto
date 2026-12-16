@@ -13,103 +13,13 @@ import (
 	"koto/internal/detect"
 	"koto/internal/store"
 
-	kitsettings "github.com/xleotranx/wada-kit/contract/settings"
+	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
-
-func (p *Plugin) stripView(c *ui.Context) {
-	pal := native.PaletteFor(c)
-	onWorkbench := p.host.Page() == workbenchPageID
-
-	ui.Row(c).Fill().AlignItems(ui.Center).Padding(0, 12).Gap(8).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 6).Children(func() {
-			ui.Icon(c, iconSparkles()).Width(15).Height(15).TextColor(pal.Orange)
-			ui.Text(c, "Koto").FontSize(13).FontWeight(600).TextColor(pal.Text)
-		})
-
-		tabs := []struct {
-			id    workbenchTab
-			label string
-		}{
-			{tabRun, "Actions"},
-			{tabRecipes, "Recipes"},
-			{tabHistory, "History"},
-		}
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			for _, tb := range tabs {
-				c.Key("strip:" + tb.label)
-				active := onWorkbench && p.activeTab == tb.id
-				b := ui.ButtonBase(c).Label(tb.label).Height(28).Padding(0, 12).Radius(8).
-					Center().Cursor(ui.CursorPointer)
-				if active {
-					b.Background(pal.ActiveTab).Border(1, pal.Hairline)
-				} else if b.Hovered() {
-					b.Background(pal.Hover)
-				}
-				b.OnClick(func() {
-					p.activeTab = tb.id
-					if tb.id == tabHistory {
-						p.reloadHistory()
-					}
-					p.host.ShowPage(workbenchPageID)
-				})
-				b.Children(func() {
-					txt := ui.Text(c, tb.label).FontSize(12.5).TextColor(pal.Muted)
-					if active {
-						txt.FontWeight(600).TextColor(pal.Text)
-					}
-				})
-			}
-		})
-
-		ui.Spacer(c)
-
-		c.Key("strip:spotlight")
-		spotBtn := native.Button(c, "Spotlight (⌘K)", native.ButtonSecondary).Height(28).Padding(0, 10)
-		spotBtn.OnClick(p.triggerInAppSpotlight)
-
-		if p.bridge.SupportsNative() {
-			c.Key("strip:ocr")
-			ocrBtn := ui.ButtonBase(c).Label("Scan Screen").Height(28).Padding(0, 8).Radius(8).
-				Center().Cursor(ui.CursorPointer)
-			if ocrBtn.Hovered() {
-				ocrBtn.Background(pal.Hover)
-			}
-			ocrBtn.OnClick(func() { p.startScreenOCR(false) })
-			ocrBtn.Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconCamera()).Width(14).Height(14).TextColor(pal.Muted)
-					ui.Text(c, "OCR").FontSize(12).TextColor(pal.Muted)
-				})
-			})
-		}
-
-		c.Key("strip:settings")
-		setActive := p.host.Page() == kitsettings.PageID
-		setBtn := ui.ButtonBase(c).Label("Settings").Width(28).Height(28).Radius(8).
-			Center().Cursor(ui.CursorPointer)
-		if setActive {
-			setBtn.Background(pal.ActiveTab)
-		} else if setBtn.Hovered() {
-			setBtn.Background(pal.Hover)
-		}
-		setBtn.OnClick(func() {
-			if setActive {
-				p.host.ShowPage(workbenchPageID)
-			} else {
-				p.host.ShowPage(kitsettings.PageID)
-			}
-		})
-		setBtn.Children(func() {
-			ui.Icon(c, iconSettings()).Width(15).Height(15).TextColor(pal.Muted)
-		})
-	})
-}
 
 func (p *Plugin) workbenchView(c *ui.Context) {
 	switch p.activeTab {
@@ -122,190 +32,6 @@ func (p *Plugin) workbenchView(c *ui.Context) {
 	default:
 		p.runView(c)
 	}
-}
-
-func (p *Plugin) runView(c *ui.Context) {
-	pal := native.PaletteFor(c)
-	p.refreshWorkbenchSuggestions()
-
-	act, hasAct := p.findAction(p.selectedAction)
-	if !hasAct && len(p.actions) > 0 {
-		act = p.actions[0]
-		p.selectedAction = act.ID
-		hasAct = true
-	}
-
-	ui.Scroll(c.Key("wb-run")).Fill().Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(940).Padding(20, 28, 28, 28).Gap(16).Children(func() {
-				// Input Capture Card
-				ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(12).
-					Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "Selected or Captured Text").FontSize(12.5).FontWeight(600).TextColor(pal.Text)
-						ui.Spacer(c)
-						if !p.headless && mygo.App.IsReady() {
-							c.Key("wb:paste")
-							native.Button(c, "Paste Clipboard", native.ButtonGhost).Height(26).Padding(0, 8).OnClick(func() {
-								if txt := strings.TrimSpace(mygo.Clipboard.ReadText()); txt != "" {
-									p.inputText = txt
-									p.lastInputHash = ""
-								}
-							})
-						}
-						if p.inputText != "" {
-							c.Key("wb:propose")
-							propLbl := "Propose Smart Actions (AI)"
-							if p.triaging {
-								propLbl = "Thinking…"
-							}
-							propBtn := native.Button(c, propLbl, native.ButtonSecondary).Height(26).Padding(0, 10)
-							propBtn.Disabled(p.triaging)
-							propBtn.OnClick(p.proposeSmartActions)
-
-							c.Key("wb:agent")
-							agentBtn := native.Button(c, "Run Agent", native.ButtonSecondary).Height(26).Padding(0, 10)
-							agentBtn.Disabled(p.running)
-							agentBtn.OnClick(func() {
-								if agAct, ok := p.findAction("proactive-agent"); ok {
-									p.runWorkbenchAction(agAct)
-								}
-							})
-
-							c.Key("wb:clear")
-							native.Button(c, "Clear", native.ButtonGhost).Height(26).Padding(0, 8).OnClick(func() {
-								p.cancelWorkbenchRun()
-								p.triageTask.Cancel()
-								p.triaging = false
-								p.resetWorkbenchOutcome()
-								p.inputText = ""
-								p.lastInputHash = ""
-								p.suggestions = nil
-								p.proposed = nil
-								p.triageErr = ""
-							})
-						}
-						c.Key("wb:runbtn")
-						runLabel := "Run (⌘↵)"
-						if p.running {
-							runLabel = "Stop"
-						}
-						btn := native.Button(c, runLabel, native.ButtonPrimary).Height(28).Padding(0, 14)
-						btn.OnClick(func() {
-							if p.running {
-								p.cancelWorkbenchRun()
-								return
-							}
-							if hasAct {
-								p.runWorkbenchAction(act)
-							}
-						})
-					})
-
-					c.Key("wb-input-area")
-					native.TextBox(c, &p.inputText, native.TextBoxOptions{Multiline: true}).
-						FillWidth().MinHeight(110).MaxHeight(200).
-						Placeholder("Select text anywhere with " + p.hotkeyHint() + ", or paste a meeting note, URL, JSON, tasks, or draft here…")
-				})
-
-				// Empty-state Live Demos OR Proactive Action Cards
-				if strings.TrimSpace(p.inputText) == "" && !p.running && p.outputText == "" && len(p.agentSteps) == 0 {
-					p.renderWorkbenchDemos(c, pal)
-				} else {
-					p.renderProactiveCards(c, pal, act, hasAct)
-				}
-
-				// Outcome Stage
-				if p.running || p.outputErr != "" || p.outputText != "" || len(p.agentSteps) > 0 || p.hasCalendar || p.wbWebViewHTML != "" {
-					p.renderWorkbenchOutput(c, pal, act, hasAct)
-				}
-			})
-		})
-	})
-}
-
-func (p *Plugin) renderWorkbenchDemos(c *ui.Context, pal native.Palette) {
-	type demoSpec struct {
-		id       string
-		badge    string
-		title    string
-		subtitle string
-		actionID string
-		sample   string
-	}
-	demos := []demoSpec{
-		{
-			id:       "cal",
-			badge:    "Living Action",
-			title:    "Meeting Note -> Apple Calendar",
-			subtitle: "Detects date & time and prepares a 1-click Calendar event",
-			actionID: "calendar-event",
-			sample:   "Sync with Linh tomorrow 3pm for 45 mins on Koto launch checklist",
-		},
-		{
-			id:       "table",
-			badge:    "Magic Ink",
-			title:    "Pricing Data -> Sortable Table",
-			subtitle: "Turns messy numbers into an interactive sortable table + CSV",
-			actionID: "magic-table",
-			sample:   "Plan, Monthly, Seats\nStarter, $12, 1\nTeam, $49, 5\nScale, $199, 25",
-		},
-		{
-			id:       "json",
-			badge:    "Instant · 0ms",
-			title:    "Raw JSON -> Format & Diff",
-			subtitle: "Zero-latency local formatting with inline word diff",
-			actionID: "local-json-format",
-			sample:   `{"app":"Koto","mode":"proactive","surfaces":["Spotlight","Magic Ink","Ghost Edit"]}`,
-		},
-		{
-			id:       "check",
-			badge:    "Magic Ink",
-			title:    "Notes -> Interactive Checklist",
-			subtitle: "Turns plain bullets into clickable tasks with Markdown export",
-			actionID: "magic-checklist",
-			sample:   "Finalize onboarding copy\nTest AX selection in Slack\nTag v0.1 release\nRecord 20s demo clip",
-		},
-	}
-
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, "Try a Proactive Action").FontSize(12.5).FontWeight(600).TextColor(pal.Muted)
-		for rowStart := 0; rowStart < len(demos); rowStart += 2 {
-			c.Key(fmt.Sprintf("demo-row:%d", rowStart))
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				for _, d := range demos[rowStart:min(rowStart+2, len(demos))] {
-					c.Key("demo:" + d.id)
-					dc := d
-					card := ui.ButtonBase(c).Label(dc.title).Width(0).Grow(1).Padding(12, 14).Radius(10).
-						Background(pal.DetailBg).Border(1, pal.Hairline).Cursor(ui.CursorPointer)
-					if card.Hovered() {
-						card.Background(pal.Hover).BorderColor(pal.Orange)
-					}
-					card.OnClick(func() {
-						p.inputText = dc.sample
-						p.lastInputHash = ""
-						p.refreshWorkbenchSuggestions()
-						for _, s := range p.suggestions {
-							if s.ActionID == dc.actionID {
-								p.runWorkbenchSuggestion(s)
-								return
-							}
-						}
-						if act, ok := p.findAction(dc.actionID); ok {
-							p.runWorkbenchAction(act)
-						}
-					})
-					card.Children(func() {
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
-							ui.Text(c, dc.badge).FontSize(11).FontWeight(600).TextColor(pal.Orange)
-							ui.Text(c, dc.title).FontSize(13.5).FontWeight(600).TextColor(pal.Text)
-							ui.Text(c, dc.subtitle).FontSize(12).TextColor(pal.Muted)
-						})
-					})
-				}
-			})
-		}
-	})
 }
 
 func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act proactive.Action, hasAct bool) {
@@ -385,6 +111,9 @@ func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act pro
 		}
 		if len(names) > 0 {
 			sel := ui.Select(c, &selName, names).Height(30)
+			if hasAct {
+				native.Button(c, "Run ⌘↵", native.ButtonPrimary).Height(30).OnClick(func() { p.runWorkbenchAction(act) })
+			}
 			sel.OnChange(func() {
 				for _, a := range p.actions {
 					if a.Name == selName {
@@ -397,15 +126,64 @@ func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act pro
 	})
 }
 
-func (p *Plugin) renderWorkbenchOutput(c *ui.Context, pal native.Palette, act proactive.Action, hasAct bool) {
-	title := p.activeTitle
+// panelOutput binds the shared result view to a single session. A global
+// selection can stream independently of a draft already running in Koto.
+type panelOutput struct {
+	actionID, activeTitle, outputText, outputErr                      string
+	activeKind                                                        proactive.ActionKind
+	running, copied, hasWidget, hasCalendar, calendarSaved, canRefine bool
+	elapsedMs                                                         int
+	diffSpans                                                         []detect.DiffSpan
+	showDiff                                                          *bool
+	agentSteps                                                        []agent.ToolStep
+	webView                                                           shell.WebView
+	calendarDraft                                                     proactive.CalendarDraft
+	calendarErr                                                       string
+	confirm                                                           func()
+	markdown                                                          *markdown.Options
+	followupDraft                                                     *string
+	refine, copy                                                      func(string)
+}
+
+func (p *Plugin) currentOutput() panelOutput {
+	if p.spotStage == spotResult {
+		return panelOutput{
+			actionID: p.spotActionID, activeTitle: p.spotTitle, activeKind: p.spotKind,
+			outputText: p.spotOutput, outputErr: p.spotErr, running: p.spotRunning, copied: p.spotCopied, elapsedMs: p.spotElapsedMs,
+			diffSpans: p.spotDiffSpans, showDiff: &p.spotShowDiff, agentSteps: p.spotSteps,
+			hasWidget: p.spotWebHTML != "", webView: p.spotWebView, markdown: &p.spotMarkdown,
+			hasCalendar: p.spotHasCal, calendarDraft: p.spotCalDraft, calendarSaved: p.spotCalSaved, calendarErr: p.spotCalErr, confirm: p.confirmSpotlightCalendar,
+			canRefine: len(p.spotHistory) > 0, followupDraft: &p.spotFollowup, refine: p.runSpotlightFollowup,
+			copy: func(text string) {
+				if err := p.host.Copy(text); err != nil {
+					p.host.Toast(ui.Toast{Title: "Couldn’t copy text", Description: err.Error(), Type: native.ToastError})
+					return
+				}
+				p.hideSpotlight()
+			},
+		}
+	}
+	return panelOutput{
+		actionID: p.selectedAction, activeTitle: p.activeTitle, activeKind: p.activeKind,
+		outputText: p.outputText, outputErr: p.outputErr, running: p.running, elapsedMs: p.elapsedMs,
+		diffSpans: p.diffSpans, showDiff: &p.showDiff, agentSteps: p.agentSteps,
+		hasWidget: p.wbWebViewHTML != "", webView: p.wbWebView, markdown: &p.wbMarkdownOpts,
+		hasCalendar: p.hasCalendar, calendarDraft: p.calendarDraft, calendarSaved: p.calendarSaved, calendarErr: p.calendarErr, confirm: p.confirmWorkbenchCalendar,
+		canRefine: len(p.conversation) > 0, followupDraft: &p.followupDraft, refine: p.runWorkbenchFollowup, copy: p.copyCanvasText,
+	}
+}
+
+func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
+	out := p.currentOutput()
+	act, hasAct := p.findAction(out.actionID)
+	title := out.activeTitle
 	if title == "" && hasAct {
 		title = act.Name
 	}
 	if title == "" {
 		title = "Outcome"
 	}
-	kind := p.activeKind
+	kind := out.activeKind
 	if kind == "" && hasAct {
 		kind = act.Kind
 	}
@@ -418,23 +196,25 @@ func (p *Plugin) renderWorkbenchOutput(c *ui.Context, pal native.Palette, act pr
 			} else {
 				ui.Icon(c, iconSparkles()).Width(15).Height(15).TextColor(pal.Orange)
 			}
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text)
-			if p.running {
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine().Shrink(1).MinWidth(0)
+			if out.running {
 				ui.Text(c, "Working…").FontSize(12).TextColor(pal.Orange)
-			} else if p.elapsedMs > 0 {
-				ui.Text(c, fmt.Sprintf("%d ms", p.elapsedMs)).FontSize(11.5).TextColor(pal.Muted)
+			} else if out.copied {
+				ui.Text(c, "Copied").FontSize(12).TextColor(pal.GreenBadge)
+			} else if out.elapsedMs > 0 {
+				ui.Text(c, fmt.Sprintf("%d ms", out.elapsedMs)).FontSize(11.5).TextColor(pal.Muted)
 			}
 			ui.Spacer(c)
 
-			if !p.running && p.outputText != "" {
-				if len(p.diffSpans) > 0 && kind != proactive.ActionMagicInk && !p.hasCalendar {
+			if !out.running && out.outputText != "" {
+				if len(out.diffSpans) > 0 && kind != proactive.ActionMagicInk && !out.hasCalendar {
 					c.Key("wb-diff")
 					diffLabel := "Show Diff"
-					if p.showDiff {
+					if *out.showDiff {
 						diffLabel = "Hide Diff"
 					}
 					native.Button(c, diffLabel, native.ButtonGhost).Height(26).Padding(0, 8).
-						OnClick(func() { p.showDiff = !p.showDiff })
+						OnClick(func() { *out.showDiff = !*out.showDiff })
 				}
 				c.Key("wb-speak")
 				native.Button(c, "Speak", native.ButtonGhost).Height(26).Padding(0, 8).
@@ -442,58 +222,57 @@ func (p *Plugin) renderWorkbenchOutput(c *ui.Context, pal native.Palette, act pr
 				c.Key("wb-copy")
 				native.Button(c, "Copy", native.ButtonSecondary).Height(26).Padding(0, 10).
 					OnClick(func() {
-						_ = p.host.Copy(p.outputText)
-						p.host.Toast(ui.Toast{Title: "Copied to clipboard", Type: native.ToastSuccess})
+						out.copy(out.outputText)
 					})
 			}
 		})
 
-		if p.outputErr != "" {
-			ui.Text(c, p.outputErr).FontSize(13).TextColor(pal.Danger)
+		if out.outputErr != "" {
+			ui.Text(c, out.outputErr).FontSize(13).TextColor(pal.Danger)
 			return
 		}
 
-		if len(p.agentSteps) > 0 {
-			renderToolSteps(c, pal, p.agentSteps)
+		if len(out.agentSteps) > 0 {
+			renderToolSteps(c, pal, out.agentSteps)
 		}
 
-		if kind == proactive.ActionMagicInk && p.wbWebView != nil && p.wbWebViewHTML != "" && !p.running {
+		if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget && !out.running {
 			c.Key("wb-magicink-wv")
-			p.wbWebView.Show(c).FillWidth().Height(320)
-		} else if p.hasCalendar {
-			p.renderCalendarCard(c, pal, p.calendarDraft, p.calendarSaved, p.calendarErr, p.confirmWorkbenchCalendar)
-		} else if p.showDiff && len(p.diffSpans) > 0 {
-			renderWordDiff(c, pal, p.diffSpans)
-		} else if p.outputText != "" {
+			out.webView.Show(c).FillWidth().Height(320)
+		} else if out.hasCalendar {
+			p.renderCalendarCard(c, pal, out.calendarDraft, out.calendarSaved, out.calendarErr, out.confirm)
+		} else if *out.showDiff && len(out.diffSpans) > 0 {
+			renderWordDiff(c, pal, out.diffSpans)
+		} else if out.outputText != "" {
 			th := native.MarkdownTheme(pal)
-			opts := &p.wbMarkdownOpts
+			opts := out.markdown
 			opts.Theme = &th
-			if p.running {
-				markdown.Stream(c, p.outputText, opts)
+			if out.running {
+				markdown.Stream(c, out.outputText, opts)
 			} else {
-				markdown.View(c, p.outputText, opts)
+				markdown.View(c, out.outputText, opts)
 			}
 		}
 
-		if !p.running && p.outputText != "" && len(p.conversation) > 0 && !p.hasCalendar {
+		if !out.running && out.outputText != "" && out.canRefine && !out.hasCalendar {
 			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 				for _, chip := range []string{"Shorter", "Casual", "Formal", "Bullets"} {
 					c.Key("refine:" + chip)
 					ch := chip
 					native.Button(c, ch, native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
-						p.runWorkbenchFollowup("Make the previous output " + strings.ToLower(ch) + ".")
+						out.refine("Make the previous output " + strings.ToLower(ch) + ".")
 					})
 				}
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				c.Key("wb-followup")
-				box := native.TextBox(c, &p.followupDraft, native.TextBoxOptions{}).
+				box := native.TextBox(c, out.followupDraft, native.TextBoxOptions{}).
 					Width(0).Grow(1).Placeholder("Refine outcome (e.g. 'add a total row', 'make it friendlier')…")
-				box.OnSubmit(func() { p.runWorkbenchFollowup(p.followupDraft) })
+				box.OnSubmit(func() { out.refine(*out.followupDraft) })
 				c.Key("wb-followup-send")
 				native.Button(c, "Refine", native.ButtonSecondary).Height(30).Padding(0, 12).
-					OnClick(func() { p.runWorkbenchFollowup(p.followupDraft) })
+					OnClick(func() { out.refine(*out.followupDraft) })
 			})
 		}
 	})
@@ -918,9 +697,7 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 			})
 			c.Key("hrecall:" + e.ID)
 			native.Button(c, "Open", native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
-				p.cancelWorkbenchRun()
-				p.resetWorkbenchOutcome()
-				p.inputText = e.InputText
+				p.setSource(e.InputText)
 				p.outputText = e.OutputText
 				p.selectedAction = e.ActionID
 				p.activeTitle = e.ActionName

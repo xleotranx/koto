@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"koto/internal/agent"
 	"koto/internal/contract/proactive"
 	"koto/internal/platform"
 
@@ -27,10 +28,12 @@ import (
 type fieldBridge struct {
 	*fakeBridge
 	applied string
+	sources []string // what each Replace and Undo named as the original
 	openErr error
 }
 
-func (f *fieldBridge) ReplaceText(_ uint64, _, result string, undo bool) bool {
+func (f *fieldBridge) ReplaceText(_ uint64, source, result string, undo bool) bool {
+	f.sources = append(f.sources, source)
 	if undo != (f.applied != "") || undo && result != f.applied {
 		return false
 	}
@@ -65,7 +68,7 @@ func newRig(t *testing.T) *rig {
 		body, _ := io.ReadAll(req.Body)
 		r.lastBody.Store(string(body))
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"out%d\"}}]}\n\ndata: [DONE]\n\n", n.Add(1))
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"out%d\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", n.Add(1))
 	}))
 	t.Cleanup(srv.Close)
 	r.h = kerneltest.New(t, r.host.New, kerneltest.Keep(&r.Plugin, func() *Plugin {
@@ -282,5 +285,78 @@ func TestStreamToJoinsUpdates(t *testing.T) {
 	r.h.Flush()
 	if len(shown) == 0 || len(shown) > 3 || shown[len(shown)-1] != "999" {
 		t.Fatalf("shown = %q, want a few updates that end with the last text", shown)
+	}
+}
+
+func TestReplaceAndUndoNameTheOriginalAfterSourceEdit(t *testing.T) {
+	r := newRig(t)
+	r.triggerGlobalSpotlight()
+	r.spotSel.Text = "edited source"
+	r.executeSpotlightAction(r.action(t, "rewrite"), "")
+	r.h.Flush()
+	if !r.applySpotlightReplace(false) || !r.applySpotlightReplace(true) {
+		t.Fatal("replace or undo failed")
+	}
+	if !slices.Equal(r.bridge.sources, []string{"original", "original"}) {
+		t.Fatalf("sources = %q", r.bridge.sources)
+	}
+}
+
+func TestCalendarResultMovesToCanvas(t *testing.T) {
+	for _, saving := range []bool{false, true} {
+		r := newRig(t)
+		r.triggerGlobalSpotlight()
+		r.spotStage, r.spotOutput, r.spotElapsedMs = spotResult, "{}", 12
+		r.spotSteps = []agent.ToolStep{{}}
+		r.spotHasCal, r.spotCalDraft = true, proactive.CalendarDraft{Title: "Meet"}
+		if saving {
+			r.confirmSpotlightCalendar()
+		}
+		r.keepSelectionResult()
+		if !r.hasCalendar || r.calendarDraft.Title != "Meet" || r.elapsedMs != 12 || len(r.agentSteps) != 1 {
+			t.Fatalf("saving=%v: canvas lost the result: %v %+v", saving, r.hasCalendar, r.calendarDraft)
+		}
+		if saving && (r.calTask == nil || !r.calTask.Running()) {
+			t.Fatal("canvas could add the event twice")
+		}
+		r.h.Flush()
+		if r.calendarSaved != saving {
+			t.Fatalf("saving=%v: calendarSaved=%v", saving, r.calendarSaved)
+		}
+	}
+}
+
+func TestCommandsShowAHiddenPanel(t *testing.T) {
+	for _, id := range []string{"proactive.tab.run", "proactive.tab.recipes", "proactive.tab.history", "proactive.ocr"} {
+		r := newRig(t)
+		r.host.Hidden = true
+		for _, e := range kernel.Items(r.ctx, kernel.Commands) {
+			if e.ID == id {
+				e.Value.Run()
+			}
+		}
+		r.h.Flush()
+		if r.host.Hidden {
+			t.Errorf("%s left the panel hidden", id)
+		}
+	}
+}
+
+func TestAskWithNothingSelected(t *testing.T) {
+	r := newRig(t)
+	r.openSpotlightWithSelection(proactive.SelectionContext{}, platform.Point{})
+	r.executeSpotlightAction(proactive.Action{}, "what is a monad?")
+	r.h.Flush()
+	body := r.lastBody.Load().(string)
+	if !strings.Contains(body, "No text is selected") || !strings.Contains(body, "what is a monad?") || !strings.Contains(body, "render_magic_ink") {
+		t.Fatalf("ask sent %s", body)
+	}
+	if r.spotOutput != "out1" || r.spotMode != proactive.OutputShow || r.spotDiffSpans != nil {
+		t.Fatalf("output=%q err=%q mode=%v diff=%v", r.spotOutput, r.spotErr, r.spotMode, r.spotDiffSpans)
+	}
+	r.runSpotlightFollowup("shorter")
+	r.h.Flush()
+	if body := r.lastBody.Load().(string); r.spotOutput != "out2" || !strings.Contains(body, "out1") || !strings.Contains(body, "what is a monad?") {
+		t.Fatalf("follow-up output=%q sent %s", r.spotOutput, body)
 	}
 }

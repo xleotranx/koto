@@ -73,7 +73,7 @@ func renderChecklist(raw string, dark bool) (string, bool) {
   <div><strong>Interactive Checklist</strong> <span id="progress" class="muted"></span></div>
   <button id="copyBtn" type="button">Copy Markdown</button>
 </div>
-<div id="list" class="list"></div>
+<progress id="bar" aria-label="Tasks complete"></progress><div id="list" class="list"></div>
 <script>
 const items = ` + string(itemsJSON) + `;
 const listEl = document.getElementById('list');
@@ -96,6 +96,9 @@ function draw() {
     row.appendChild(span);
     listEl.appendChild(row);
   });
+  const bar = document.getElementById('bar');
+  bar.max = items.length;
+  bar.value = done;
   progEl.textContent = done + ' / ' + items.length + ' done';
 }
 copyBtn.onclick = () => {
@@ -214,10 +217,11 @@ button {
   padding: 5px 10px; font-size: 12px; cursor: pointer;
 }
 button:hover { border-color: var(--accent); }
+#bar { width:100%; height:4px; accent-color:var(--accent); margin-bottom:10px; }
+.check-row input { width:17px; height:17px; accent-color:var(--accent); margin:2px 0; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .check-row {
-  display: flex; align-items: flex-start; gap: 8px;
-  background: var(--surface); border: 1px solid var(--border);
+  display: flex; align-items: flex-start; gap: 12px; font-size: 15px;
   border-radius: 8px; padding: 8px 10px; cursor: pointer;
 }
 .check-row.done span { text-decoration: line-through; color: var(--muted); }

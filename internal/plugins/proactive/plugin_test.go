@@ -247,7 +247,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	}{
 		{"strip", inst.stripView, 900, 44},
 		{"run-active", inst.workbenchView, 1000, 700},
-		{"spotlight", inst.spotlightView, spotlightWidth, spotlightHeight},
+		{"spotlight", inst.runView, 600, 341},
 		{"trigger", inst.triggerView, triggerWidth, triggerHeight},
 		{"provider", inst.settingsProviderView, 680, 500},
 		{"capture", inst.settingsCaptureView, 680, 500},
@@ -256,6 +256,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 		tt.Frame()
 	}
 
+	inst.endSelection()
 	inst.inputText = ""
 	inst.outputText = ""
 	ttEmpty := ui.NewTester(inst.workbenchView, 1000, 700)

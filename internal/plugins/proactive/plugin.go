@@ -83,6 +83,11 @@ var hotkeyOptions = []struct {
 // Option customizes Plugin construction (used in tests).
 type Option func(*Plugin)
 
+// WithPanel borrows the shell window for both the canvas and selection sessions.
+func WithPanel(win *mygo.Window, fit func(int, int)) Option {
+	return func(p *Plugin) { p.panel = win; p.fitPanel = fit }
+}
+
 // WithBridge injects a custom platform.Bridge (e.g. a test fake).
 func WithBridge(b platform.Bridge) Option {
 	return func(p *Plugin) { p.bridge = b }
@@ -111,6 +116,7 @@ type Plugin struct {
 	llmClient   *llm.Client
 	agentRunner *agent.Runner
 	headless    bool
+	fitPanel    func(width, height int)
 
 	db *store.Store
 
@@ -148,6 +154,11 @@ type Plugin struct {
 
 	// Canvas Run & AI Triage state
 	activeTab      workbenchTab
+	mode           canvasMode
+	viewSource     bool
+	expanded       bool
+	instruction    string
+	undoSource     string
 	runScope       *kernel.Scope
 	runTask        kernel.Task
 	calTask        *kernel.Task // of this run; a later run gets its own
@@ -195,16 +206,24 @@ type Plugin struct {
 	liveTestTask  kernel.Task
 
 	// Global / floating Spotlight & Trigger state
-	spotWin         *mygo.Window
+	panel           *mygo.Window
+	spotOriginal    string // immutable AX source for verified Replace and Undo
+	savedMode       canvasMode
+	savedExpanded   bool
+	spotFocus       bool
 	trigWin         *mygo.Window
 	tray            *mygo.Tray
-	spotWebView     *mygo.WebView
+	spotWebView     shell.WebView
 	spotStage       spotlightStage
+	spotScroll      bool
+	spotTriage      kernel.Task
+	spotProposals   []proactive.Action
+	spotTriageErr   string
 	spotSel         proactive.SelectionContext
 	spotQuery       string
 	spotHighlight   int
 	spotActionID    string
-	spotAdHocPrompt string
+	spotTitle       string
 	spotKind        proactive.ActionKind
 	spotRunning     bool
 	spotOutput      string
@@ -228,8 +247,6 @@ type Plugin struct {
 	spotScope       *kernel.Scope
 	spotTask        kernel.Task
 	spotCalTask     *kernel.Task // of this result; a later one gets its own
-	spotAnchor      platform.Point
-	spotClipPreview string
 	spotWebHTML     string
 	spotMarkdown    markdown.Options
 	spotSteps       []agent.ToolStep
@@ -367,16 +384,31 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 		Title: "Propose Smart Actions (AI)",
 		Menu:  "Actions",
 		Keys:  []string{"cmd+shift+p"},
-		Run:   p.proposeSmartActions,
+		Run: func() {
+			p.expanded = true
+			if p.spotStage != spotOff {
+				if !p.spotRunning {
+					p.spotStage = spotInput
+					p.spotQuery = ""
+					p.proposeSelectionActions()
+				}
+				return
+			}
+			p.viewSource = p.hasOutcome() && !p.running
+			p.proposeSmartActions()
+		},
 	})
 	kernel.Contribute(c, kernel.Commands, "proactive.diff", 5, kernel.Command{
 		Title: "Toggle Word Diff",
 		Menu:  "Actions",
 		Keys:  []string{"cmd+d"},
 		Run: func() {
-			if p.spotStage == spotResult {
+			switch p.spotStage {
+			case spotInput:
+				return
+			case spotResult:
 				p.spotShowDiff = !p.spotShowDiff
-			} else {
+			case spotOff:
 				p.showDiff = !p.showDiff
 			}
 		},
@@ -391,29 +423,19 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 		Title: "Proactive Canvas",
 		Menu:  "View",
 		Keys:  []string{"cmd+1"},
-		Run: func() {
-			p.activeTab = tabRun
-			p.host.ShowPage(workbenchPageID)
-		},
+		Run:   func() { p.showTab(tabRun) },
 	})
 	kernel.Contribute(c, kernel.Commands, "proactive.tab.recipes", 11, kernel.Command{
 		Title: "Action Recipes",
 		Menu:  "View",
 		Keys:  []string{"cmd+2"},
-		Run: func() {
-			p.activeTab = tabRecipes
-			p.host.ShowPage(workbenchPageID)
-		},
+		Run:   func() { p.showTab(tabRecipes) },
 	})
 	kernel.Contribute(c, kernel.Commands, "proactive.tab.history", 12, kernel.Command{
 		Title: "History",
 		Menu:  "View",
 		Keys:  []string{"cmd+3"},
-		Run: func() {
-			p.activeTab = tabHistory
-			p.reloadHistory()
-			p.host.ShowPage(workbenchPageID)
-		},
+		Run:   func() { p.showTab(tabHistory) },
 	})
 }
 
@@ -457,12 +479,8 @@ func (p *Plugin) cleanupRuntime() {
 		p.wbWebView = nil
 	}
 	if p.spotWebView != nil {
-		p.spotWebView.Destroy()
+		p.spotWebView.Close()
 		p.spotWebView = nil
-	}
-	if p.spotWin != nil {
-		p.spotWin.Destroy()
-		p.spotWin = nil
 	}
 	if p.trigWin != nil {
 		p.trigWin.Destroy()
@@ -621,6 +639,38 @@ func (p *Plugin) workbenchTitle() string {
 }
 
 func (p *Plugin) runWorkbenchCurrent() {
+	if p.spotStage != spotOff {
+		if p.spotRunning {
+			p.cancelSpotlightRun()
+			p.spotStage = spotInput
+			return
+		}
+		if p.spotStage == spotInput {
+			p.submitSelection()
+		}
+		return
+	}
+	if p.running {
+		p.cancelWorkbenchRun()
+		return
+	}
+	if p.hasOutcome() && !p.viewSource {
+		if act, ok := p.findAction(p.selectedAction); ok {
+			p.runWorkbenchAction(act)
+		}
+		return
+	}
+	if !p.expanded {
+		if p.mode == ghost && strings.TrimSpace(p.instruction) != "" {
+			p.ask()
+			return
+		}
+		p.refreshWorkbenchSuggestions()
+		if actions := p.quickActions(); len(actions) > 0 {
+			actions[0].run()
+			return
+		}
+	}
 	if act, ok := p.findAction(p.selectedAction); ok {
 		p.runWorkbenchAction(act)
 	}
@@ -635,13 +685,36 @@ func (p *Plugin) proposeSmartActions() {
 	p.triageErr = ""
 	p.proposed = nil
 
-	msgs := BuildTriagePrompt(proactive.SelectionContext{Text: text, AppName: "macOS"})
+	p.requestProposals(&p.triageTask, proactive.SelectionContext{Text: text, AppName: "macOS"}, func(list []proactive.ProposedAction, msg string) {
+		p.triaging = false
+		p.triageErr = msg
+		p.proposed = list
+	})
+}
+
+func (p *Plugin) proposeSelectionActions() {
+	if strings.TrimSpace(p.spotSel.Text) == "" {
+		return
+	}
+	p.spotTriageErr = ""
+	p.spotProposals = nil
+	p.requestProposals(&p.spotTriage, p.spotSel, func(list []proactive.ProposedAction, msg string) {
+		p.spotTriageErr = msg
+		for _, pa := range list {
+			p.spotProposals = append(p.spotProposals, proposedAction(pa))
+		}
+		p.spotHighlight = 0
+	})
+}
+
+func (p *Plugin) requestProposals(task *kernel.Task, sel proactive.SelectionContext, done func([]proactive.ProposedAction, string)) {
+	msgs := BuildTriagePrompt(sel)
 	baseURL := p.setBaseURL.Get()
 	model := p.setModel.Get()
 	apiKey := p.effectiveAPIKey()
 	client := p.llmClient
 
-	kernel.Go(p.ctx, &p.triageTask, func(ctx context.Context) (string, error) {
+	kernel.Go(p.ctx, task, func(ctx context.Context) (string, error) {
 		out, _, err := client.Stream(ctx, llm.Request{
 			BaseURL:  baseURL,
 			APIKey:   apiKey,
@@ -650,21 +723,24 @@ func (p *Plugin) proposeSmartActions() {
 		}, nil)
 		return out, err
 	}, func(raw string, err error) {
-		p.triaging = false
 		if err != nil {
-			p.triageErr = friendlyLLMError(err)
+			done(nil, friendlyLLMError(err))
 			return
 		}
 		list, ok := ParseProposedActions(raw)
 		if !ok {
-			p.triageErr = "Could not parse smart action proposals. Try again."
+			done(nil, "Could not parse smart action proposals. Try again.")
 			return
 		}
-		p.proposed = list
+		done(list, "")
 	})
 }
 
 func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
+	p.runWorkbenchAction(proposedAction(pa))
+}
+
+func proposedAction(pa proactive.ProposedAction) proactive.Action {
 	act := proactive.Action{
 		ID:         "proposed-" + strings.ToLower(strings.ReplaceAll(pa.Title, " ", "-")),
 		PresetID:   "magic-widget",
@@ -676,7 +752,7 @@ func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
 	if pa.Kind == proactive.ActionOS {
 		act.PresetID = "calendar-event"
 	}
-	p.runWorkbenchAction(act)
+	return act
 }
 
 func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
@@ -728,6 +804,7 @@ func (p *Plugin) cancelWorkbenchRun() {
 
 // resetWorkbenchOutcome clears the previous result so a new one starts clean.
 func (p *Plugin) resetWorkbenchOutcome() {
+	p.viewSource = false
 	p.running = false
 	p.outputText = ""
 	p.outputErr = ""
@@ -747,7 +824,7 @@ func (p *Plugin) resetWorkbenchOutcome() {
 func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	text := strings.TrimSpace(p.inputText)
 	if text == "" {
-		p.outputErr = "Enter, paste, or select a live demo above."
+		p.outputErr = "Paste text or try an example first."
 		return
 	}
 	p.cancelWorkbenchRun()
@@ -1016,20 +1093,34 @@ func (p *Plugin) confirmWorkbenchCalendar() {
 	task := &kernel.Task{}
 	p.calTask = task
 	p.saveCalendarEvent(task, d, func(err error) {
-		current := p.calTask == task
-		if err != nil {
-			if current {
-				p.calendarErr = err.Error()
-			} else {
-				p.calendarFailedToast(d, err)
-			}
-			return
+		p.finishCalendarSave(task, d, err)
+		if err == nil {
+			p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
 		}
-		if current {
-			p.calendarSaved = true
-		}
-		p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
 	})
+}
+
+// finishCalendarSave reports a save on the card that holds its task now: a
+// selection result can move to the canvas while its event is being saved.
+func (p *Plugin) finishCalendarSave(task *kernel.Task, d proactive.CalendarDraft, err error) {
+	var saved *bool
+	var failure *string
+	switch task {
+	case p.calTask:
+		saved, failure = &p.calendarSaved, &p.calendarErr
+	case p.spotCalTask:
+		saved, failure = &p.spotCalSaved, &p.spotCalErr
+	default:
+		if err != nil {
+			p.calendarFailedToast(d, err)
+		}
+		return
+	}
+	if err != nil {
+		*failure = err.Error()
+		return
+	}
+	*saved = true
 }
 
 func (p *Plugin) recordHistory(act proactive.Action, appName, input, output, model string, ms int) {
@@ -1093,15 +1184,17 @@ func (p *Plugin) startScreenOCR(openSpotlight bool) {
 			}, p.bridge.CursorPos())
 			return
 		}
-		p.inputText = text
-		p.lastInputHash = ""
-		p.activeTab = tabRun
-		p.host.ShowPage(workbenchPageID)
+		p.endSelection()
+		p.setSource(text)
+		p.showTab(tabRun)
 	})
 }
 
 func (p *Plugin) speakActive() {
 	text := p.outputText
+	if p.spotStage == spotInput {
+		text = p.spotSel.Text
+	}
 	if p.spotStage == spotResult {
 		text = p.spotOutput
 	}

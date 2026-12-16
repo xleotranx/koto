@@ -20,14 +20,11 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
-	spotlightWidth  = 580
-	spotlightHeight = 436
-	triggerWidth    = 146
-	triggerHeight   = 34
+	triggerWidth  = 146
+	triggerHeight = 34
 )
 
 // BuildLLMReq constructs a streaming llm.Request cleanly.
@@ -41,27 +38,9 @@ func BuildLLMReq(baseURL, apiKey, model string, msgs []llm.Message) llm.Request 
 }
 
 func (p *Plugin) initNativeSurfaces() {
-	p.spotWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:             "Koto Spotlight",
-		Width:             spotlightWidth,
-		Height:            spotlightHeight,
-		Panel:             true,
-		Frameless:         true,
-		Transparent:       true,
-		Hidden:            true,
-		AlwaysOnTop:       true,
-		DisableResize:     true,
-		DisableMinimize:   true,
-		DisableMaximize:   true,
-		DisableFullScreen: true,
-		CornerRadius:      14,
-		Vibrancy:          mygo.VibrancyGlass,
-		Content:           ui.View(p.spotlightView),
-	})
-	if p.spotWin != nil {
-		p.spotWebView, _ = p.spotWin.NewWebView(mygo.WebViewOptions{})
+	if p.panel != nil {
+		p.ctx.OnDispose(p.panel.OnHide(p.endSelection))
 	}
-
 	p.trigWin = mygo.NewWindow(mygo.WindowOptions{
 		Title:             "Koto Trigger",
 		Width:             triggerWidth,
@@ -106,8 +85,7 @@ func (p *Plugin) initTray() {
 			Label: "Open Koto Actions",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				p.ctx.Post(func() {
-					p.host.SetHidden(false)
-					p.host.ShowPage(workbenchPageID)
+					p.showTab(tabRun)
 				})
 			},
 		},
@@ -147,6 +125,7 @@ func (p *Plugin) initTray() {
 			Label: "Settings…",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				p.ctx.Post(func() {
+					p.endSelection()
 					p.host.SetHidden(false)
 					p.host.ShowPage(kitsettings.PageID)
 				})
@@ -159,10 +138,11 @@ func (p *Plugin) initTray() {
 		},
 	)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID:      "koto-tray",
-		Title:   "Koto",
-		ToolTip: "Koto — Proactive Actions",
-		Menu:    mygo.NewMenu(items),
+		ID:             "koto-tray",
+		Icon:           trayIcon,
+		IconIsTemplate: true,
+		ToolTip:        "Koto — Proactive Actions",
+		Menu:           mygo.NewMenu(items),
 	})
 	if err == nil {
 		p.tray = tray
@@ -174,7 +154,7 @@ func (p *Plugin) onMouseSelection(pt platform.Point, sel proactive.SelectionCont
 		p.bridge.ReleaseTarget(sel.TargetID)
 		return
 	}
-	if p.spotWin != nil && p.spotWin.IsVisible() {
+	if p.spotStage != spotOff {
 		p.bridge.ReleaseTarget(sel.TargetID)
 		return
 	}
@@ -206,7 +186,7 @@ func (p *Plugin) hideTrigger() {
 
 func (p *Plugin) syncOverlayFlag() {
 	vis := (p.trigWin != nil && p.trigWin.IsVisible()) ||
-		(p.spotWin != nil && p.spotWin.IsVisible() && !p.spotPinned)
+		(p.spotStage != spotOff && !p.spotPinned)
 	p.bridge.SetOverlayVisible(vis)
 }
 
@@ -214,7 +194,7 @@ func (p *Plugin) dismissUnpinnedOverlays() {
 	if p.trigWin != nil && p.trigWin.IsVisible() {
 		p.hideTrigger()
 	}
-	if p.spotWin != nil && p.spotWin.IsVisible() && !p.spotPinned {
+	if p.spotStage != spotOff && !p.spotPinned {
 		p.hideSpotlight()
 	}
 }
@@ -235,6 +215,14 @@ func (p *Plugin) triggerGlobalSpotlight() {
 }
 
 func (p *Plugin) triggerInAppSpotlight() {
+	if p.spotStage != spotOff {
+		if !p.spotRunning {
+			p.spotStage = spotInput
+			p.expanded = true
+			p.spotFocus = true
+		}
+		return
+	}
 	text := strings.TrimSpace(p.inputText)
 	if text == "" {
 		text = strings.TrimSpace(p.outputText)
@@ -273,48 +261,57 @@ func (p *Plugin) openSpotlightWithSelection(sel proactive.SelectionContext, anch
 	p.bridge.ReleaseTarget(p.spotSel.TargetID)
 
 	p.spotSel = sel
-	p.spotAnchor = anchor
+	if p.spotStage == spotOff {
+		p.savedMode, p.savedExpanded = p.mode, p.expanded
+	}
+	p.mode, p.expanded = ghost, false
+	p.spotOriginal = sel.Text
+	p.spotFocus = true
 	p.spotStage = spotInput
 	p.spotQuery = ""
 	p.spotHighlight = 0
 	p.spotActionID = ""
-	p.spotAdHocPrompt = ""
+	p.spotTitle = ""
 	p.spotKind = ""
 	p.spotApplied = ""
 	p.spotPinned = false
 	p.spotFollowup = ""
-	p.spotClipPreview = ""
 	p.resetSpotlightResult()
-
-	if strings.TrimSpace(sel.Text) == "" {
-		if !p.headless && mygo.App.IsReady() {
-			if txt := strings.TrimSpace(mygo.Clipboard.ReadText()); txt != "" {
-				p.spotClipPreview = txt
-			}
-		}
+	p.selectionChanged()
+	p.activeTab = tabRun
+	p.host.ShowPage(workbenchPageID)
+	if p.panel != nil && sel.Source != "canvas" {
+		width, height := p.panel.Size()
+		x, y := clampToDisplay(anchor.X-width/2, anchor.Y+18, width, height)
+		p.panel.SetPosition(x, y)
 	}
-
-	p.spotSuggestions = p.computeSuggestions(sel)
-
-	if p.spotWin != nil {
-		x, y := clampToDisplay(anchor.X-spotlightWidth/2, anchor.Y+18, spotlightWidth, spotlightHeight)
-		p.spotWin.SetPosition(x, y)
-		p.spotWin.Show()
-		p.spotWin.Focus()
-		p.spotWin.Invalidate()
-	}
+	p.host.SetHidden(false)
 	p.syncOverlayFlag()
 }
 
-func (p *Plugin) hideSpotlight() {
+// endSelection releases only the temporary capture. The canvas and any
+// unfinished draft remain available when the panel is next shown.
+func (p *Plugin) endSelection() {
+	if p.spotStage == spotOff {
+		return
+	}
 	p.cancelSpotlightRun()
 	p.bridge.ReleaseTarget(p.spotSel.TargetID)
 	p.spotSel = proactive.SelectionContext{}
 	p.spotStage = spotOff
-	if p.spotWin != nil && p.spotWin.IsVisible() {
-		p.spotWin.Hide()
-	}
+	p.spotOriginal, p.spotApplied, p.spotQuery = "", "", ""
+	p.spotTitle, p.spotFollowup = "", ""
+	p.spotScroll = false
+	p.spotSuggestions = nil
+	p.clearSelectionProposals()
+	p.resetSpotlightResult()
+	p.mode, p.expanded = p.savedMode, p.savedExpanded
 	p.syncOverlayFlag()
+}
+
+func (p *Plugin) hideSpotlight() {
+	p.endSelection()
+	p.host.SetHidden(true)
 }
 
 func (p *Plugin) cancelSpotlightRun() {
@@ -338,12 +335,9 @@ func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 			p.resetSpotlightResult()
 			p.spotStage = spotResult
 			p.spotActionID = s.ActionID
-			p.spotAdHocPrompt = s.Title
+			p.spotTitle = s.Title
 			p.spotKind = s.Kind
 			p.spotErr = err.Error()
-			if p.spotWin != nil {
-				p.spotWin.Invalidate()
-			}
 		})
 		return
 	}
@@ -353,7 +347,7 @@ func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 		res, err := s.RunLocal(context.Background(), p.spotSel)
 		p.spotStage = spotResult
 		p.spotActionID = s.ActionID
-		p.spotAdHocPrompt = s.Title
+		p.spotTitle = s.Title
 		p.spotKind = proactive.ActionLocal
 		p.spotMode = proactive.OutputShow
 		if s.Replaceable {
@@ -365,9 +359,6 @@ func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 			p.spotOutput = res
 			p.spotDiffSpans = detect.WordDiff(p.spotSel.Text, res)
 			p.recordHistory(proactive.Action{ID: s.ActionID, Name: s.Title, Kind: proactive.ActionLocal}, p.spotSel.AppName, p.spotSel.Text, res, "local", 0)
-		}
-		if p.spotWin != nil {
-			p.spotWin.Invalidate()
 		}
 		return
 	}
@@ -381,9 +372,12 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 	if text == "" && adHocPrompt == "" {
 		return
 	}
-	if text == "" && adHocPrompt != "" {
+	// With nothing selected, the query is the user's message to the agent.
+	asking := text == ""
+	if asking {
 		text = adHocPrompt
 		adHocPrompt = ""
+		act = proactive.Action{ID: "proactive-agent", Name: "Ask Koto", Kind: proactive.ActionAgent, OutputMode: proactive.OutputShow, Prompt: askPrompt}
 	}
 	p.cancelSpotlightRun()
 	p.spotScope = p.ctx.NewScope()
@@ -404,10 +398,13 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 	p.resetSpotlightResult()
 	p.spotStage = spotResult
 	p.spotActionID = act.ID
-	p.spotAdHocPrompt = adHocPrompt
+	p.spotTitle = act.Name
 	p.spotKind = act.Kind
 	p.spotMode = act.OutputMode
 	p.spotRunning = true
+	if asking {
+		p.spotHistory = BuildMessages(askPrompt, text, nil) // keeps follow-ups open
+	}
 
 	if adHocPrompt != "" || act.Kind == proactive.ActionAgent {
 		if adHocPrompt != "" {
@@ -445,9 +442,6 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 		p.spotRunning = false
 		if err != nil {
 			p.spotErr = friendlyLLMError(err)
-			if p.spotWin != nil {
-				p.spotWin.Invalidate()
-			}
 			return
 		}
 		p.spotOutput = res.Text
@@ -469,9 +463,6 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 			p.reloadActions()
 		}
 		p.recordHistory(act, p.spotSel.AppName, text, res.Text, model, res.ElapsedMs)
-		if p.spotWin != nil {
-			p.spotWin.Invalidate()
-		}
 	})
 }
 
@@ -481,9 +472,6 @@ func (p *Plugin) streamToSpotlight(scope *kernel.Scope, gen uint64) func(string)
 			return
 		}
 		p.spotOutput = text
-		if p.spotWin != nil {
-			p.spotWin.Invalidate()
-		}
 	})
 }
 
@@ -497,7 +485,8 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 	providerID := p.setPreset.Get()
 	runner := p.agentRunner
 	appName := p.spotSel.AppName
-	writable := p.spotSel.Writable
+	asking := strings.TrimSpace(p.spotSel.Text) == ""
+	writable := p.spotSel.Writable && !asking
 	instr := adHocPrompt
 	if instr == "" {
 		instr = act.Prompt
@@ -526,9 +515,6 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 				scope.Post(func() {
 					if p.spotGen == gen {
 						p.spotSteps = steps
-						if p.spotWin != nil {
-							p.spotWin.Invalidate()
-						}
 					}
 				})
 			},
@@ -537,9 +523,6 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 		p.spotRunning = false
 		if err != nil {
 			p.spotErr = friendlyLLMError(err)
-			if p.spotWin != nil {
-				p.spotWin.Invalidate()
-			}
 			return
 		}
 		p.spotSteps = out.Steps
@@ -547,9 +530,11 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 		p.spotElapsedMs = out.ElapsedMs
 		if out.Replacement != "" {
 			p.spotOutput = out.Replacement
-			p.spotDiffSpans = detect.WordDiff(text, out.Replacement)
+		}
+		if asking {
+			p.spotHistory = append(p.spotHistory, llm.Message{Role: "assistant", Content: p.spotOutput})
 		} else {
-			p.spotDiffSpans = detect.WordDiff(text, out.Text)
+			p.spotDiffSpans = detect.WordDiff(text, p.spotOutput)
 		}
 		if out.Calendar != nil {
 			p.spotCalDraft = *out.Calendar
@@ -557,6 +542,7 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 		}
 		if out.MagicInkRaw != "" {
 			p.spotKind = proactive.ActionMagicInk
+			p.spotHistory = nil // a plain follow-up can't redraw the agent's widget
 			p.renderSpotlightMagicInk(out.MagicInkKind, out.MagicInkRaw)
 		}
 		p.autoCopySpotlight()
@@ -565,9 +551,6 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 			p.reloadActions()
 		}
 		p.recordHistory(act, appName, text, p.spotOutput, model, out.ElapsedMs)
-		if p.spotWin != nil {
-			p.spotWin.Invalidate()
-		}
 	})
 }
 
@@ -611,9 +594,6 @@ func (p *Plugin) runSpotlightFollowup(instruction string) {
 		p.spotRunning = false
 		if err != nil {
 			p.spotErr = friendlyLLMError(err)
-			if p.spotWin != nil {
-				p.spotWin.Invalidate()
-			}
 			return
 		}
 		p.spotOutput = res.Text
@@ -624,9 +604,6 @@ func (p *Plugin) runSpotlightFollowup(instruction string) {
 			p.renderSpotlightMagicInk(act.PresetID, res.Text)
 		}
 		p.autoCopySpotlight()
-		if p.spotWin != nil {
-			p.spotWin.Invalidate()
-		}
 	})
 }
 
@@ -637,11 +614,15 @@ func (p *Plugin) renderSpotlightMagicInk(presetID, raw string) {
 	htmlDoc := magicink.RenderWidget(presetID, raw, p.isDark())
 	p.spotWebHTML = htmlDoc
 	if p.spotWebView == nil {
-		return
+		wv, err := p.host.NewWebView()
+		if err != nil {
+			return
+		}
+		p.spotWebView = wv
 	}
 	path, err := p.writeMagicInkFile("spotlight.html", htmlDoc)
 	if err == nil {
-		_ = p.spotWebView.Page().LoadFile(path)
+		_ = p.spotWebView.LoadFile(path)
 	}
 }
 
@@ -660,16 +641,13 @@ func (p *Plugin) applySpotlightReplace(undo bool) bool {
 	if !p.spotSel.Writable || p.spotSel.TargetID == 0 || text == "" {
 		return false
 	}
-	ok := p.bridge.ReplaceText(p.spotSel.TargetID, p.spotSel.Text, text, undo)
+	ok := p.bridge.ReplaceText(p.spotSel.TargetID, p.spotOriginal, text, undo)
 	p.spotEditFailed = !ok
 	if ok {
 		p.spotApplied = text
 		if undo {
 			p.spotApplied = ""
 		}
-	}
-	if p.spotWin != nil {
-		p.spotWin.Invalidate()
 	}
 	return ok
 }
@@ -683,20 +661,7 @@ func (p *Plugin) confirmSpotlightCalendar() {
 	task := &kernel.Task{}
 	p.spotCalTask = task
 	p.saveCalendarEvent(task, d, func(err error) {
-		if p.spotCalTask != task {
-			if err != nil {
-				p.calendarFailedToast(d, err)
-			}
-			return
-		}
-		if err != nil {
-			p.spotCalErr = err.Error()
-		} else {
-			p.spotCalSaved = true
-		}
-		if p.spotWin != nil {
-			p.spotWin.Invalidate()
-		}
+		p.finishCalendarSave(task, d, err)
 	})
 }
 
@@ -736,7 +701,7 @@ func (p *Plugin) triggerView(c *ui.Context) {
 		})
 		qBtn.Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconSparkles()).Width(13).Height(13).TextColor(pal.Orange)
+				ui.Icon(c, iconKoto()).Width(16).Height(16).TextColor(pal.Orange)
 				ui.Text(c, quickName).FontSize(12).FontWeight(500).TextColor(pal.Text).SingleLine()
 			})
 		})
@@ -762,58 +727,6 @@ func (p *Plugin) triggerView(c *ui.Context) {
 	})
 }
 
-func (p *Plugin) spotlightView(c *ui.Context) {
-	pal := p.applyFloatingTheme(c)
-	root := ui.Column(c).Fill().Background(pal.PanelBg).Border(1, pal.Hairline).Radius(14)
-	if root.OverlayShortcut(0, ui.KeyEscape) {
-		p.hideSpotlight()
-		return
-	}
-	root.Children(func() {
-		ui.Row(c).FillWidth().Padding(10, 14).Gap(8).AlignItems(ui.Center).
-			BorderColor(pal.Hairline).BorderWidth(0, 0, 1, 0).Children(func() {
-			ui.Icon(c, iconSparkles()).Width(15).Height(15).TextColor(pal.Orange)
-			if strings.TrimSpace(p.spotSel.Text) != "" {
-				if p.spotSel.AppName != "" {
-					ui.Text(c, p.spotSel.AppName).FontSize(11.5).FontWeight(600).TextColor(pal.Orange)
-				}
-				ui.Text(c, previewLine(p.spotSel.Text, 54)).FontSize(12).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
-				if p.spotSel.Writable {
-					ui.Text(c, "Replaceable").FontSize(11).FontWeight(600).TextColor(pal.GreenBadge)
-				}
-			} else {
-				ui.Text(c, "Scratchpad").FontSize(12).FontWeight(600).TextColor(pal.Muted)
-				ui.Spacer(c)
-				if p.spotClipPreview != "" {
-					c.Key("spot:use-clip")
-					native.Button(c, "Use Clipboard", native.ButtonSecondary).Height(24).Padding(0, 8).OnClick(func() {
-						p.openSpotlightWithSelection(proactive.SelectionContext{
-							Text:    p.spotClipPreview,
-							AppName: "Clipboard",
-							Source:  "clipboard",
-						}, p.spotAnchor)
-					})
-				}
-			}
-			c.Key("spot:close")
-			closeBtn := ui.ButtonBase(c).Label("Close").Width(24).Height(24).Radius(6).Center().Cursor(ui.CursorPointer)
-			if closeBtn.Hovered() {
-				closeBtn.Background(pal.Hover)
-			}
-			closeBtn.OnClick(p.hideSpotlight)
-			closeBtn.Children(func() {
-				ui.Icon(c, iconClose()).Width(13).Height(13).TextColor(pal.Muted)
-			})
-		})
-
-		if p.spotStage == spotResult {
-			p.spotlightResultView(c, pal)
-		} else {
-			p.spotlightInputView(c, pal)
-		}
-	})
-}
-
 type spotlightRow struct {
 	isSuggestion bool
 	suggestion   proactive.Suggestion
@@ -821,40 +734,22 @@ type spotlightRow struct {
 	isAdHoc      bool
 }
 
-func (p *Plugin) spotlightInputView(c *ui.Context, pal native.Palette) {
-	ui.Row(c).FillWidth().Padding(10, 14).Gap(8).AlignItems(ui.Center).
-		BorderColor(pal.Hairline).BorderWidth(0, 0, 1, 0).Children(func() {
-		c.Key("spot:query")
-		box := native.TextBox(c, &p.spotQuery, native.TextBoxOptions{LeadingIcon: iconSearch()}).
-			Width(0).Grow(1).Placeholder("Turn this into… (checklist, table, calendar, micro-app, rewrite)")
-		box.Focus()
-		q := strings.TrimSpace(p.spotQuery)
-		rows := p.buildSpotlightRows(q)
-		if len(rows) > 0 && p.spotHighlight >= len(rows) {
-			p.spotHighlight = 0
-		}
-		box.OnShortcut(0, ui.KeyDown, func() {
-			if len(rows) > 0 {
-				p.spotHighlight = (p.spotHighlight + 1) % len(rows)
-			}
-		})
-		box.OnShortcut(0, ui.KeyUp, func() {
-			if len(rows) > 0 {
-				p.spotHighlight = (p.spotHighlight + len(rows) - 1) % len(rows)
-			}
-		})
-		box.OnSubmit(func() {
-			if len(rows) > 0 && p.spotHighlight >= 0 && p.spotHighlight < len(rows) {
-				p.triggerSpotlightRow(rows[p.spotHighlight], q)
-			} else if q != "" {
-				p.executeSpotlightAction(proactive.Action{}, q)
-			}
-		})
-	})
-
+func (p *Plugin) spotlightList(c *ui.Context, pal native.Palette) {
 	q := strings.TrimSpace(p.spotQuery)
 	rows := p.buildSpotlightRows(q)
-	ui.Scroll(c.Key("spot:list")).Fill().Padding(8, 10).Children(func() {
+	if p.expanded && q == "" {
+		ui.Row(c).Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+			label := "Propose smart actions"
+			if p.spotTriage.Running() {
+				label = "Thinking…"
+			}
+			native.Button(c, label, native.ButtonSecondary).Disabled(p.spotTriage.Running() || strings.TrimSpace(p.spotSel.Text) == "").OnClick(p.proposeSelectionActions)
+			if p.spotTriageErr != "" {
+				ui.Text(c, p.spotTriageErr).Width(0).Grow(1).FontSize(12).TextColor(pal.Danger)
+			}
+		})
+	}
+	ui.Scroll(c.Key("spot:list")).FillWidth().Height(234).Padding(8, 10).Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			for i, r := range rows {
 				c.Key(fmt.Sprintf("srow:%d", i))
@@ -862,6 +757,10 @@ func (p *Plugin) spotlightInputView(c *ui.Context, pal native.Palette) {
 				rCopy := r
 				btn := ui.ButtonBase(c).Label("Spotlight item").FillWidth().Padding(8, 10).Radius(8).Cursor(ui.CursorPointer)
 				if selected {
+					if p.spotScroll {
+						btn.ScrollIntoView()
+						p.spotScroll = false
+					}
 					btn.Background(pal.Selected)
 				} else if btn.Hovered() {
 					btn.Background(pal.Hover)
@@ -911,6 +810,9 @@ func (p *Plugin) buildSpotlightRows(q string) []spotlightRow {
 	if q != "" {
 		rows = append(rows, spotlightRow{isAdHoc: true})
 	} else {
+		for _, act := range p.spotProposals {
+			rows = append(rows, spotlightRow{action: act})
+		}
 		for _, s := range p.spotSuggestions {
 			rows = append(rows, spotlightRow{isSuggestion: true, suggestion: s})
 		}
@@ -951,150 +853,6 @@ func (p *Plugin) triggerSpotlightRow(r spotlightRow, q string) {
 	}
 }
 
-func (p *Plugin) spotlightResultView(c *ui.Context, pal native.Palette) {
-	act, hasAct := p.findAction(p.spotActionID)
-	title := p.spotAdHocPrompt
-	if hasAct {
-		title = act.Name
-	}
-	if title == "" {
-		title = "Outcome"
-	}
-
-	ui.Row(c).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
-		BorderColor(pal.Hairline).BorderWidth(0, 0, 1, 0).Children(func() {
-		c.Key("spot:back")
-		native.Button(c, "Back", native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
-			p.cancelSpotlightRun()
-			p.spotStage = spotInput
-		})
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
-		if p.spotRunning {
-			ui.Text(c, "Working…").FontSize(11.5).TextColor(pal.Orange)
-		} else if p.spotCopied {
-			ui.Text(c, "Copied").FontSize(11.5).TextColor(pal.GreenBadge)
-		} else if p.spotElapsedMs > 0 {
-			ui.Text(c, fmt.Sprintf("%d ms", p.spotElapsedMs)).FontSize(11.5).TextColor(pal.Muted)
-		}
-		c.Key("spot:pin")
-		pinLbl := "Pin"
-		if p.spotPinned {
-			pinLbl = "Pinned"
-		}
-		native.Button(c, pinLbl, native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
-			p.spotPinned = !p.spotPinned
-			p.syncOverlayFlag()
-		})
-	})
-
-	ui.Scroll(c.Key("spot:res-scroll")).Fill().Padding(14).Children(func() {
-		if len(p.spotSteps) > 0 {
-			renderToolSteps(c, pal, p.spotSteps)
-		}
-		switch {
-		case p.spotErr != "":
-			ui.Text(c, p.spotErr).FontSize(13).TextColor(pal.Danger)
-		case p.spotKind == proactive.ActionMagicInk && p.spotWebView != nil && p.spotWebHTML != "" && !p.spotRunning:
-			c.Key("spot:magicink-wv")
-			ui.WebView(c, p.spotWebView).FillWidth().Height(230)
-		case p.spotHasCal:
-			p.renderCalendarCard(c, pal, p.spotCalDraft, p.spotCalSaved, p.spotCalErr, p.confirmSpotlightCalendar)
-		case p.spotShowDiff && len(p.spotDiffSpans) > 0:
-			renderWordDiff(c, pal, p.spotDiffSpans)
-		case p.spotOutput != "":
-			th := native.MarkdownTheme(pal)
-			opts := &p.spotMarkdown
-			opts.Theme = &th
-			if p.spotRunning {
-				markdown.Stream(c, p.spotOutput, opts)
-			} else {
-				markdown.View(c, p.spotOutput, opts)
-			}
-		default:
-			ui.Text(c, "Working…").FontSize(13).TextColor(pal.Muted)
-		}
-	})
-
-	if !p.spotRunning && p.spotOutput != "" {
-		if len(p.spotHistory) > 0 && !p.spotHasCal {
-			ui.Row(c).FillWidth().Padding(6, 14).Gap(6).AlignItems(ui.Center).
-				BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Children(func() {
-				for _, chip := range []string{"Shorter", "Casual", "Formal"} {
-					c.Key("sref:" + chip)
-					ch := chip
-					native.Button(c, ch, native.ButtonGhost).Height(22).Padding(0, 6).OnClick(func() {
-						p.runSpotlightFollowup("Make the previous output " + strings.ToLower(ch) + ".")
-					})
-				}
-				c.Key("spot:followup")
-				native.TextBox(c, &p.spotFollowup, native.TextBoxOptions{}).
-					Width(0).Grow(1).Placeholder("Follow up…").
-					OnSubmit(func() { p.runSpotlightFollowup(p.spotFollowup) })
-			})
-		}
-
-		ui.Row(c).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
-			BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Children(func() {
-			if len(p.spotDiffSpans) > 0 && !p.spotHasCal {
-				c.Key("spot:diff")
-				lbl := "Diff"
-				if p.spotShowDiff {
-					lbl = "Text"
-				}
-				native.Button(c, lbl, native.ButtonGhost).Height(26).Padding(0, 8).OnClick(func() {
-					p.spotShowDiff = !p.spotShowDiff
-				})
-			}
-			c.Key("spot:speak")
-			native.Button(c, "Speak", native.ButtonGhost).Height(26).Padding(0, 8).OnClick(p.speakActive)
-
-			c.Key("spot:openwb")
-			native.Button(c, "Canvas", native.ButtonGhost).Height(26).Padding(0, 8).OnClick(func() {
-				p.inputText = p.spotSel.Text
-				p.outputText = p.spotOutput
-				p.selectedAction = p.spotActionID
-				p.activeTitle = title
-				p.activeKind = p.spotKind
-				p.lastInputHash = ""
-				p.activeTab = tabRun
-				p.hideSpotlight()
-				p.host.SetHidden(false)
-				p.host.ShowPage(workbenchPageID)
-			})
-
-			ui.Spacer(c)
-
-			c.Key("spot:copy")
-			native.Button(c, "Copy", native.ButtonSecondary).Height(28).Padding(0, 12).OnClick(func() {
-				_ = p.host.Copy(p.spotOutput)
-				p.hideSpotlight()
-			})
-
-			if p.spotSel.Writable && (p.spotApplied != "" || p.spotMode == proactive.OutputReplace && !p.spotHasCal) {
-				if p.spotApplied != "" {
-					c.Key("spot:undo")
-					lbl := "Undo Replace"
-					if p.spotEditFailed {
-						lbl = "Text changed, can't undo"
-					}
-					native.Button(c, lbl, native.ButtonSecondary).Height(28).Padding(0, 12).OnClick(func() {
-						p.applySpotlightReplace(true)
-					})
-				} else {
-					c.Key("spot:replace")
-					lbl := "Replace"
-					if p.spotEditFailed {
-						lbl = "Retry Replace"
-					}
-					native.Button(c, lbl, native.ButtonPrimary).Height(28).Padding(0, 14).OnClick(func() {
-						p.applySpotlightReplace(false)
-					})
-				}
-			}
-		})
-	}
-}
-
 func clampToDisplay(x, y, w, h int) (int, int) {
 	if !mygo.App.IsReady() {
 		return x, y
@@ -1117,4 +875,106 @@ func clampToDisplay(x, y, w, h int) (int, int) {
 		y = wa.Y + 8
 	}
 	return x, y
+}
+
+func (p *Plugin) clearSelectionProposals() {
+	p.spotTriage.Cancel()
+	p.spotProposals = nil
+	p.spotTriageErr = ""
+}
+
+func (p *Plugin) selectionChanged() {
+	p.clearSelectionProposals()
+	p.spotHighlight = 0
+	p.spotSuggestions = p.computeSuggestions(p.spotSel)
+}
+
+func (p *Plugin) stepSelection(step int) {
+	p.spotScroll = true
+	q := strings.TrimSpace(p.spotQuery)
+	n := len(p.buildSpotlightRows(q))
+	if n == 0 {
+		return
+	}
+	if !p.expanded && q == "" {
+		p.expanded = true
+		p.spotHighlight = 0
+		if step < 0 {
+			p.spotHighlight = n - 1
+		}
+		return
+	}
+	p.spotHighlight = (p.spotHighlight + n + step) % n
+}
+
+func (p *Plugin) submitSelection() {
+	q := strings.TrimSpace(p.spotQuery)
+	if !p.expanded && q == "" {
+		if actions := p.quickActions(); len(actions) > 0 {
+			actions[0].run()
+		}
+		return
+	}
+	rows := p.buildSpotlightRows(q)
+	if p.spotHighlight >= 0 && p.spotHighlight < len(rows) {
+		p.triggerSpotlightRow(rows[p.spotHighlight], q)
+	}
+}
+
+func (p *Plugin) pinButton(c *ui.Context) {
+	label := "Pin"
+	if p.spotPinned {
+		label = "Pinned"
+	}
+	native.Button(c, label, native.ButtonGhost).Height(26).Padding(0, 7).OnClick(func() {
+		p.spotPinned = !p.spotPinned
+		p.syncOverlayFlag()
+	})
+}
+
+func (p *Plugin) undoButton(c *ui.Context) {
+	label := "Undo Replace"
+	if p.spotEditFailed {
+		label = "Text changed, can't undo"
+	}
+	native.Button(c, label, native.ButtonSecondary).Height(28).Padding(0, 12).OnClick(func() { p.applySpotlightReplace(true) })
+}
+
+func (p *Plugin) selectionControls(c *ui.Context) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
+		if p.spotRunning {
+			native.Button(c, "Stop", native.ButtonSecondary).OnClick(func() { p.cancelSpotlightRun(); p.spotStage = spotInput })
+		} else {
+			if p.spotApplied != "" {
+				p.undoButton(c)
+			} else if p.spotSel.Writable && p.spotMode == proactive.OutputReplace && !p.spotHasCal && p.spotOutput != "" && p.spotErr == "" {
+				label := "Replace"
+				if p.spotEditFailed {
+					label = "Retry Replace"
+				}
+				native.Button(c, label, native.ButtonPrimary).OnClick(func() { p.applySpotlightReplace(false) })
+			}
+			native.Button(c, "Edit source", native.ButtonGhost).OnClick(func() { p.spotStage = spotInput; p.spotFocus = true })
+			if p.spotOutput != "" {
+				native.Button(c, "Canvas", native.ButtonGhost).OnClick(p.keepSelectionResult)
+			}
+		}
+		ui.Spacer(c)
+		p.pinButton(c)
+	})
+}
+
+func (p *Plugin) keepSelectionResult() {
+	p.setSource(p.spotSel.Text)
+	p.outputText, p.selectedAction, p.activeTitle, p.activeKind = p.spotOutput, p.spotActionID, p.spotTitle, p.spotKind
+	p.outputErr, p.elapsedMs, p.agentSteps = p.spotErr, p.spotElapsedMs, p.spotSteps
+	p.hasCalendar, p.calendarDraft, p.calTask = p.spotHasCal, p.spotCalDraft, p.spotCalTask
+	p.calendarSaved, p.calendarErr = p.spotCalSaved, p.spotCalErr
+	p.diffSpans = p.spotDiffSpans
+	p.conversation = p.spotHistory
+	if p.spotWebHTML != "" {
+		p.wbWebView, p.spotWebView = p.spotWebView, p.wbWebView
+		p.wbWebViewHTML = p.spotWebHTML
+	}
+	p.endSelection()
 }

@@ -188,6 +188,9 @@ Always conclude with a concise, clear summary for the user.`
 	return base
 }
 
+// askPrompt is for a question typed with nothing selected.
+const askPrompt = "No text is selected. The user's message is a question or request to you: answer it or carry it out. Do not rewrite or rephrase it. If it needs text the user has not given, ask for it."
+
 // magicInkPrompt joins a's own prompt to the format its widget needs, unless
 // the prompt still holds that format.
 func magicInkPrompt(a proactive.Action) string {
