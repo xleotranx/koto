@@ -1,6 +1,7 @@
 package proactive
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"koto/internal/contract/proactive"
+	"koto/internal/llm"
 	"koto/internal/platform"
 
 	"github.com/egoist/mygo/ui"
@@ -67,7 +69,7 @@ func (f *fakeBridge) Speak(text, _ string) bool {
 	return true
 }
 func (f *fakeBridge) StopSpeaking() {}
-func (f *fakeBridge) CreateCalendarEvent(title, startISO, endISO, notes string) error {
+func (f *fakeBridge) CreateCalendarEvent(_ context.Context, title, startISO, endISO, notes string) error {
 	f.calendarHit = title != ""
 	return nil
 }
@@ -128,7 +130,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	if !ok {
 		t.Fatal("missing rewrite preset")
 	}
-	inst.runWorkbenchAction(act, "")
+	inst.runWorkbenchAction(act)
 	h.Flush()
 
 	if inst.outputText != "Polished sentence." {
@@ -203,10 +205,13 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 		t.Fatal("missing proactive-agent preset")
 	}
 	inst.inputText = "Verify PiG integration"
-	inst.runWorkbenchAction(agAct, "")
+	inst.runWorkbenchAction(agAct)
 	h.Flush()
 	if inst.outputText != "Checklist ready." || len(inst.agentSteps) != 1 || !strings.Contains(inst.wbWebViewHTML, "Verify PiG") {
 		t.Fatalf("proactive-agent failed: out=%q err=%q steps=%+v htmlLen=%d", inst.outputText, inst.outputErr, inst.agentSteps, len(inst.wbWebViewHTML))
+	}
+	if inst.conversation != nil {
+		t.Fatalf("agent run must not keep the previous action's conversation, got %+v", inst.conversation)
 	}
 	_ = inst.setBaseURL.Set(srv.URL)
 
@@ -219,9 +224,16 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	if len(inst.spotSuggestions) == 0 || inst.spotSuggestions[0].ActionID != "local-json-format" {
 		t.Fatalf("expected local-json-format suggestion, got %+v", inst.spotSuggestions)
 	}
+	inst.spotErr = "old error"
+	inst.spotHasCal = true
+	inst.spotHistory = []llm.Message{{Role: "user", Content: "stale"}}
+	inst.spotReplaced = true
 	inst.executeSpotlightSuggestion(inst.spotSuggestions[0])
 	if !strings.Contains(inst.spotOutput, "\n  \"a\": 1") {
 		t.Fatalf("expected formatted JSON, got %q", inst.spotOutput)
+	}
+	if inst.spotErr != "" || inst.spotHasCal || inst.spotHistory != nil || inst.spotReplaced {
+		t.Fatalf("local suggestion kept stale outcome: err=%q hasCal=%v history=%v replaced=%v", inst.spotErr, inst.spotHasCal, inst.spotHistory, inst.spotReplaced)
 	}
 
 	// 5. Smoke-render all views (empty demos + active suggestions + recipes + history + settings)

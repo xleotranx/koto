@@ -246,6 +246,24 @@ func (p *Plugin) triggerInAppSpotlight() {
 	}, pt)
 }
 
+// resetSpotlightResult clears the previous outcome so a new one starts clean.
+func (p *Plugin) resetSpotlightResult() {
+	p.spotRunning = false
+	p.spotOutput = ""
+	p.spotErr = ""
+	p.spotElapsedMs = 0
+	p.spotShowDiff = false
+	p.spotDiffSpans = nil
+	p.spotReplaced = false
+	p.spotEditFailed = false
+	p.spotHistory = nil
+	p.spotHasCal = false
+	p.spotCalSaved = false
+	p.spotCalErr = ""
+	p.spotWebHTML = ""
+	p.spotSteps = nil
+}
+
 func (p *Plugin) openSpotlightWithSelection(sel proactive.SelectionContext, anchor platform.Point) {
 	p.cancelSpotlightRun()
 	p.bridge.ReleaseTarget(p.spotSel.TargetID)
@@ -258,21 +276,10 @@ func (p *Plugin) openSpotlightWithSelection(sel proactive.SelectionContext, anch
 	p.spotActionID = ""
 	p.spotAdHocPrompt = ""
 	p.spotKind = ""
-	p.spotOutput = ""
-	p.spotErr = ""
-	p.spotElapsedMs = 0
 	p.spotPinned = false
-	p.spotShowDiff = false
-	p.spotDiffSpans = nil
-	p.spotReplaced = false
-	p.spotEditFailed = false
 	p.spotFollowup = ""
-	p.spotHistory = nil
-	p.spotHasCal = false
-	p.spotCalSaved = false
-	p.spotCalErr = ""
-	p.spotWebHTML = ""
 	p.spotClipPreview = ""
+	p.resetSpotlightResult()
 
 	if strings.TrimSpace(sel.Text) == "" {
 		if !p.headless && mygo.App.IsReady() {
@@ -323,6 +330,7 @@ func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 	}
 	if s.Kind == proactive.ActionLocal && s.RunLocal != nil {
 		p.cancelSpotlightRun()
+		p.resetSpotlightResult()
 		res, err := s.RunLocal(context.Background(), p.spotSel)
 		p.spotStage = spotResult
 		p.spotActionID = s.ActionID
@@ -332,7 +340,6 @@ func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 			p.spotErr = err.Error()
 		} else {
 			p.spotOutput = res
-			p.spotElapsedMs = 0
 			p.spotDiffSpans = detect.WordDiff(p.spotSel.Text, res)
 			p.recordHistory(proactive.Action{ID: s.ActionID, Name: s.Title, Kind: proactive.ActionLocal}, p.spotSel.AppName, p.spotSel.Text, res, "local", 0)
 		}
@@ -371,23 +378,12 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 		}
 	}
 
+	p.resetSpotlightResult()
 	p.spotStage = spotResult
 	p.spotActionID = act.ID
 	p.spotAdHocPrompt = adHocPrompt
 	p.spotKind = act.Kind
 	p.spotRunning = true
-	p.spotOutput = ""
-	p.spotErr = ""
-	p.spotElapsedMs = 0
-	p.spotShowDiff = false
-	p.spotDiffSpans = nil
-	p.spotReplaced = false
-	p.spotEditFailed = false
-	p.spotHasCal = false
-	p.spotCalSaved = false
-	p.spotCalErr = ""
-	p.spotWebHTML = ""
-	p.spotSteps = nil
 
 	if adHocPrompt != "" || act.Kind == proactive.ActionAgent {
 		if adHocPrompt != "" {
@@ -490,6 +486,7 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 			Writable:     writable,
 			Today:        time.Now().Format("2006-01-02"),
 			EnableTools:  true,
+			Files:        allowedFilePaths(text),
 		}, agent.Callbacks{
 			OnDelta: func(full string) {
 				scope.Post(func() {
@@ -646,19 +643,19 @@ func (p *Plugin) applySpotlightReplace(undo bool) bool {
 }
 
 func (p *Plugin) confirmSpotlightCalendar() {
-	if !p.spotHasCal {
+	if !p.spotHasCal || p.spotCalSaved || p.spotCalTask.Running() {
 		return
 	}
 	d := p.spotCalDraft
+	p.spotCalErr = ""
 	bridge := p.bridge
-	kernel.Go(p.ctx, &p.spotTask, func(context.Context) (struct{}, error) {
-		return struct{}{}, bridge.CreateCalendarEvent(d.Title, d.StartISO, d.EndISO, d.Notes)
+	kernel.Go(p.ctx, &p.spotCalTask, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
 	}, func(_ struct{}, err error) {
 		if err != nil {
 			p.spotCalErr = err.Error()
 		} else {
 			p.spotCalSaved = true
-			p.spotCalErr = ""
 		}
 		if p.spotWin != nil {
 			p.spotWin.Invalidate()

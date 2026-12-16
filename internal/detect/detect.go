@@ -107,7 +107,7 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	}
 
 	// 4. File:line Living OS Action + Agent Read File
-	if path, line, ok := tryFilePath(text); ok {
+	if path, line, ok := FilePath(text); ok {
 		out = append(out,
 			proactive.Suggestion{
 				ActionID:    "os-open-path",
@@ -337,7 +337,8 @@ func isPrintableUTF8(b []byte) bool {
 	return true
 }
 
-func tryFilePath(s string) (string, int, bool) {
+// FilePath returns the local file path and line number referenced by s, if any.
+func FilePath(s string) (string, int, bool) {
 	if strings.ContainsAny(s, "\n\r") || len(s) > 260 {
 		return "", 0, false
 	}

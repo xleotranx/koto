@@ -36,9 +36,9 @@ type simpleTool struct {
 	exec   func(ctx context.Context, params json.RawMessage) (string, error)
 }
 
-func (t *simpleTool) Name() string                          { return t.name }
-func (t *simpleTool) Label() string                         { return t.label }
-func (t *simpleTool) Schema() ai.ToolSchema                 { return t.schema }
+func (t *simpleTool) Name() string                              { return t.name }
+func (t *simpleTool) Label() string                             { return t.label }
+func (t *simpleTool) Schema() ai.ToolSchema                     { return t.schema }
 func (t *simpleTool) ExecutionMode() pigagent.ToolExecutionMode { return pigagent.ToolModeSequential }
 
 func (t *simpleTool) Execute(ctx context.Context, _ string, params json.RawMessage, _ pigagent.ToolUpdateCallback) (pigagent.AgentToolResult, error) {
@@ -54,14 +54,17 @@ func (t *simpleTool) Execute(ctx context.Context, _ string, params json.RawMessa
 	}, nil
 }
 
-func buildTools(st *toolState) []pigagent.AgentTool {
-	return []pigagent.AgentTool{
+func buildTools(st *toolState, allowedFiles []string) []pigagent.AgentTool {
+	tools := []pigagent.AgentTool{
 		newFetchURLTool(st),
-		newReadFileTool(),
 		newMagicInkTool(st),
 		newCalendarTool(st),
 		newReplaceTool(st),
 	}
+	if len(allowedFiles) > 0 {
+		tools = append(tools, newReadFileTool(allowedFiles))
+	}
+	return tools
 }
 
 var (
@@ -127,13 +130,35 @@ func newFetchURLTool(st *toolState) pigagent.AgentTool {
 	}
 }
 
-func newReadFileTool() pigagent.AgentTool {
+func expandHome(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && aa == bb
+}
+
+func newReadFileTool(allowedFiles []string) pigagent.AgentTool {
+	allowed := make([]string, 0, len(allowedFiles))
+	for _, p := range allowedFiles {
+		allowed = append(allowed, filepath.Clean(expandHome(strings.TrimSpace(p))))
+	}
 	return &simpleTool{
 		name:  "read_local_file",
 		label: "Read File",
 		schema: ai.ToolSchema{
 			Name:        "read_local_file",
-			Description: "Read up to 200 lines from a local file path referenced in text or stack traces.",
+			Description: "Read up to 200 lines from the local file path referenced in the selected text.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -153,24 +178,41 @@ func newReadFileTool() pigagent.AgentTool {
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
 			}
-			p := strings.TrimSpace(args.Path)
-			if strings.HasPrefix(p, "~/") {
-				if home, err := os.UserHomeDir(); err == nil {
-					p = filepath.Join(home, p[2:])
+			p := expandHome(strings.TrimSpace(args.Path))
+			ok := false
+			for _, a := range allowed {
+				if samePath(p, a) {
+					ok = true
+					break
 				}
 			}
-			data, err := os.ReadFile(p)
+			if !ok {
+				return "", errors.New("only file paths referenced in the selected text can be read")
+			}
+			f, err := os.Open(p)
 			if err != nil {
 				return "", err
 			}
-			if len(data) > 64*1024 {
-				data = data[:64*1024]
+			defer func() { _ = f.Close() }()
+			info, err := f.Stat()
+			if err != nil {
+				return "", err
+			}
+			if !info.Mode().IsRegular() {
+				return "", errors.New("only regular files can be read")
+			}
+			data, err := io.ReadAll(io.LimitReader(f, 64*1024))
+			if err != nil {
+				return "", err
 			}
 			lines := strings.Split(string(data), "\n")
 			start := max(1, args.StartLine)
 			limit := args.MaxLines
-			if limit <= 0 || limit > 200 {
+			if limit <= 0 {
 				limit = 120
+			}
+			if limit > 200 {
+				limit = 200
 			}
 			idx := start - 1
 			if idx >= len(lines) {

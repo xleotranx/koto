@@ -76,13 +76,12 @@ func (p *Plugin) settingsProviderView(c *ui.Context) {
 				}
 			})
 			c.Key("set:apikey")
-			keyBox := native.TextBox(c, &p.apiKey, native.TextBoxOptions{}).FillWidth().
-				Password().Placeholder("sk-… (leave empty to use OPENCODE_API_KEY)")
-			keyBox.OnChange(func() {
-				if err := p.saveSecretKey(p.apiKey); err != nil {
-					p.host.Toast(ui.Toast{Title: "Couldn't save API key", Description: err.Error(), Type: native.ToastError})
-				}
-				p.hasTestResult = false
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				keyBox := native.TextBox(c, &p.apiKeyDraft, native.TextBoxOptions{}).Width(0).Grow(1).
+					Password().Placeholder("sk-… (leave empty to use OPENCODE_API_KEY)")
+				keyBox.OnSubmit(p.saveDraftAPIKey)
+				c.Key("set:savekey")
+				native.Button(c, "Save Key", native.ButtonSecondary).Height(30).OnClick(p.saveDraftAPIKey)
 			})
 		})
 

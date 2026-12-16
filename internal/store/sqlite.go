@@ -307,37 +307,6 @@ func (s *Store) ResetPreset(def proactive.Action) error {
 	return s.SaveAction(def)
 }
 
-// ExportActionsJSON exports all actions as formatted JSON.
-func (s *Store) ExportActionsJSON() ([]byte, error) {
-	list, err := s.ListActions()
-	if err != nil {
-		return nil, err
-	}
-	return json.MarshalIndent(list, "", "  ")
-}
-
-// ImportActionsJSON imports actions from JSON, assigning IDs if omitted.
-func (s *Store) ImportActionsJSON(raw []byte) (int, error) {
-	var list []proactive.Action
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return 0, err
-	}
-	imported := 0
-	for i, a := range list {
-		if strings.TrimSpace(a.Name) == "" {
-			continue
-		}
-		if strings.TrimSpace(a.ID) == "" {
-			a.ID = fmt.Sprintf("imported-%d-%d", time.Now().UnixNano(), i)
-		}
-		if err := s.SaveAction(a); err != nil {
-			return imported, err
-		}
-		imported++
-	}
-	return imported, nil
-}
-
 // AddHistory inserts a history entry and trims history beyond 1000 unstarred entries.
 func (s *Store) AddHistory(e HistoryEntry) error {
 	if e.ID == "" {

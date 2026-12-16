@@ -69,14 +69,6 @@ func TestStoreActionsAndHistoryFTS(t *testing.T) {
 		t.Fatalf("UsageCount = %d, want 1", list[0].UsageCount)
 	}
 
-	raw, err := s.ExportActionsJSON()
-	if err != nil {
-		t.Fatalf("ExportActionsJSON: %v", err)
-	}
-	if _, err := s.ImportActionsJSON(raw); err != nil {
-		t.Fatalf("ImportActionsJSON: %v", err)
-	}
-
 	if err := s.AddHistory(HistoryEntry{
 		ID:         "h1",
 		ActionID:   "rewrite",

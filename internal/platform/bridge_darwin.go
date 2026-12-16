@@ -12,6 +12,7 @@ package platform
 import "C"
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -201,28 +202,50 @@ func (b *darwinBridge) StopSpeaking() {
 	C.koto_stop_speaking()
 }
 
-func (b *darwinBridge) CreateCalendarEvent(title, startISO, endISO, notes string) error {
+func (b *darwinBridge) CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) error {
+	start, err := parseCalendarTime(startISO)
+	if err != nil {
+		return err
+	}
+	end, err := parseCalendarTime(endISO)
+	if err != nil {
+		return err
+	}
 	script := `on run argv
 	set evTitle to item 1 of argv
-	set startText to item 2 of argv
-	set endText to item 3 of argv
-	set evNotes to item 4 of argv
-	set startDate to date startText
-	set endDate to date endText
+	set startDate to current date
+	set day of startDate to 1
+	set year of startDate to (item 2 of argv as integer)
+	set month of startDate to (item 3 of argv as integer)
+	set day of startDate to (item 4 of argv as integer)
+	set hours of startDate to (item 5 of argv as integer)
+	set minutes of startDate to (item 6 of argv as integer)
+	set seconds of startDate to (item 7 of argv as integer)
+	set endDate to current date
+	set day of endDate to 1
+	set year of endDate to (item 8 of argv as integer)
+	set month of endDate to (item 9 of argv as integer)
+	set day of endDate to (item 10 of argv as integer)
+	set hours of endDate to (item 11 of argv as integer)
+	set minutes of endDate to (item 12 of argv as integer)
+	set seconds of endDate to (item 13 of argv as integer)
+	set evNotes to item 14 of argv
 	tell application "Calendar"
 		tell (first calendar whose writable is true)
 			make new event at end with properties {summary:evTitle, start date:startDate, end date:endDate, description:evNotes}
 		end tell
 	end tell
 end run`
-	args := []string{"-e", script, title, startISO, endISO, notes}
-	out, err := exec.Command("osascript", args...).CombinedOutput()
+	args := []string{"-e", script, title}
+	args = append(args, start[:]...)
+	args = append(args, end[:]...)
+	args = append(args, notes)
+	out, err := exec.CommandContext(ctx, "osascript", args...).CombinedOutput()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("calendar: %s", msg)
 		}
-		return fmt.Errorf("calendar: %s", msg)
+		return fmt.Errorf("calendar: %w", err)
 	}
 	return nil
 }

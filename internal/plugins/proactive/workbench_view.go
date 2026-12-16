@@ -167,22 +167,21 @@ func (p *Plugin) runView(c *ui.Context) {
 							agentBtn.Disabled(p.running)
 							agentBtn.OnClick(func() {
 								if agAct, ok := p.findAction("proactive-agent"); ok {
-									p.runWorkbenchAction(agAct, "")
+									p.runWorkbenchAction(agAct)
 								}
 							})
 
 							c.Key("wb:clear")
 							native.Button(c, "Clear", native.ButtonGhost).Height(26).Padding(0, 8).OnClick(func() {
 								p.cancelWorkbenchRun()
+								p.triageTask.Cancel()
+								p.triaging = false
+								p.resetWorkbenchOutcome()
 								p.inputText = ""
 								p.lastInputHash = ""
 								p.suggestions = nil
 								p.proposed = nil
 								p.triageErr = ""
-								p.outputText = ""
-								p.outputErr = ""
-								p.hasCalendar = false
-								p.wbWebViewHTML = ""
 							})
 						}
 						c.Key("wb:runbtn")
@@ -197,7 +196,7 @@ func (p *Plugin) runView(c *ui.Context) {
 								return
 							}
 							if hasAct {
-								p.runWorkbenchAction(act, "")
+								p.runWorkbenchAction(act)
 							}
 						})
 					})
@@ -292,7 +291,7 @@ func (p *Plugin) renderWorkbenchDemos(c *ui.Context, pal native.Palette) {
 							}
 						}
 						if act, ok := p.findAction(dc.actionID); ok {
-							p.runWorkbenchAction(act, "")
+							p.runWorkbenchAction(act)
 						}
 					})
 					card.Children(func() {
@@ -918,9 +917,10 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 			})
 			c.Key("hrecall:" + e.ID)
 			native.Button(c, "Open", native.ButtonGhost).Height(24).Padding(0, 8).OnClick(func() {
+				p.cancelWorkbenchRun()
+				p.resetWorkbenchOutcome()
 				p.inputText = e.InputText
 				p.outputText = e.OutputText
-				p.outputErr = ""
 				p.selectedAction = e.ActionID
 				p.activeTitle = e.ActionName
 				p.activeKind = e.Kind

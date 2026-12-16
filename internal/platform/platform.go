@@ -3,6 +3,8 @@
 // OS actions) behind a testable interface with non-darwin/no-cgo stubs.
 package platform
 
+import "context"
+
 // Point represents a screen coordinate in display points (top-left origin).
 type Point struct {
 	X int
@@ -40,7 +42,7 @@ type Bridge interface {
 	Speak(text, locale string) bool
 	StopSpeaking()
 
-	CreateCalendarEvent(title, startISO, endISO, notes string) error
+	CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) error
 	OpenPath(path string, line int) error
 }
 

@@ -25,11 +25,10 @@ const (
 
 // ToolStep represents a single tool invocation observed during an agent run.
 type ToolStep struct {
-	ID      string
-	Name    string
-	Label   string
-	Status  string // "running" | "done" | "error"
-	Summary string
+	ID     string
+	Name   string
+	Label  string
+	Status string // "running" | "done" | "error"
 }
 
 // Request configures a PiG proactive agent run.
@@ -44,6 +43,9 @@ type Request struct {
 	Writable     bool
 	Today        string
 	EnableTools  bool
+	// Files lists local paths referenced by the user's selection. Only these
+	// can be read by read_local_file.
+	Files []string
 }
 
 // Callbacks receives live streaming deltas and tool-execution progress.
@@ -110,7 +112,7 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 	state := &toolState{httpClient: r.HTTPClient}
 	var tools []pigagent.AgentTool
 	if req.EnableTools {
-		tools = buildTools(state)
+		tools = buildTools(state, req.Files)
 	}
 
 	var (
@@ -173,12 +175,6 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 							steps[i].Status = "error"
 						} else {
 							steps[i].Status = "done"
-						}
-						if s := strings.TrimSpace(resultText(e.Result)); s != "" {
-							if len(s) > 80 {
-								s = s[:80] + "..."
-							}
-							steps[i].Summary = s
 						}
 						break
 					}
@@ -250,16 +246,6 @@ func isLocalURL(raw string) bool {
 	return strings.Contains(raw, "://localhost") ||
 		strings.Contains(raw, "://127.0.0.1") ||
 		strings.Contains(raw, "://[::1]")
-}
-
-func resultText(r pigagent.AgentToolResult) string {
-	var b strings.Builder
-	for _, blk := range r.Content {
-		if tc, ok := blk.(ai.TextContent); ok {
-			b.WriteString(tc.Text)
-		}
-	}
-	return b.String()
 }
 
 func lastAssistant(msgs []pigagent.AgentMessage) *pigagent.AssistantMessage {

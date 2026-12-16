@@ -123,6 +123,7 @@ type Plugin struct {
 
 	// Secrets & provider UI state
 	apiKey          string
+	apiKeyDraft     string
 	envKeyPresent   bool
 	testingConn     bool
 	testOK          bool
@@ -144,6 +145,7 @@ type Plugin struct {
 	activeTab      workbenchTab
 	runScope       *kernel.Scope
 	runTask        kernel.Task
+	calTask        kernel.Task
 	runGen         uint64
 	selectedAction string
 	activeTitle    string
@@ -217,6 +219,7 @@ type Plugin struct {
 	spotGen         uint64
 	spotScope       *kernel.Scope
 	spotTask        kernel.Task
+	spotCalTask     kernel.Task
 	spotAnchor      platform.Point
 	spotClipPreview string
 	spotWebHTML     string
@@ -463,6 +466,7 @@ func (p *Plugin) loadSecretKeyAsync() {
 	}, func(key string, err error) {
 		if err == nil && key != "" && p.apiKey == "" {
 			p.apiKey = key
+			p.apiKeyDraft = key
 		}
 	})
 }
@@ -481,6 +485,15 @@ func (p *Plugin) saveSecretKey(key string) error {
 		return err
 	}
 	return svc.Set(secretsKeyName, []byte(p.apiKey))
+}
+
+func (p *Plugin) saveDraftAPIKey() {
+	if err := p.saveSecretKey(p.apiKeyDraft); err != nil {
+		p.host.Toast(ui.Toast{Title: "Couldn't save API key", Description: err.Error(), Type: native.ToastError})
+		return
+	}
+	p.apiKeyDraft = p.apiKey
+	p.hasTestResult = false
 }
 
 func (p *Plugin) effectiveAPIKey() string {
@@ -502,6 +515,14 @@ func (p *Plugin) reloadHistory() {
 	if err == nil {
 		p.history = list
 	}
+}
+
+// allowedFilePaths returns the local file paths the user's text explicitly references.
+func allowedFilePaths(text string) []string {
+	if path, _, ok := detect.FilePath(text); ok {
+		return []string{path}
+	}
+	return nil
 }
 
 func (p *Plugin) findAction(id string) (proactive.Action, bool) {
@@ -538,6 +559,8 @@ func (p *Plugin) refreshWorkbenchSuggestions() {
 		return
 	}
 	p.lastInputHash = p.inputText
+	p.triageTask.Cancel()
+	p.triaging = false
 	p.proposed = nil
 	p.triageErr = ""
 	sel := proactive.SelectionContext{
@@ -562,7 +585,7 @@ func (p *Plugin) workbenchTitle() string {
 
 func (p *Plugin) runWorkbenchCurrent() {
 	if act, ok := p.findAction(p.selectedAction); ok {
-		p.runWorkbenchAction(act, "")
+		p.runWorkbenchAction(act)
 	}
 }
 
@@ -616,7 +639,7 @@ func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
 	if pa.Kind == proactive.ActionOS {
 		act.PresetID = "calendar-event"
 	}
-	p.runWorkbenchAction(act, "")
+	p.runWorkbenchAction(act)
 }
 
 func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
@@ -628,6 +651,7 @@ func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
 	}
 	if s.Kind == proactive.ActionLocal && s.RunLocal != nil {
 		p.cancelWorkbenchRun()
+		p.resetWorkbenchOutcome()
 		p.selectedAction = s.ActionID
 		p.activeTitle = s.Title
 		p.activeKind = proactive.ActionLocal
@@ -636,17 +660,13 @@ func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
 			p.outputErr = err.Error()
 			return
 		}
-		p.outputErr = ""
 		p.outputText = res
-		p.elapsedMs = 0
 		p.diffSpans = detect.WordDiff(p.inputText, res)
-		p.hasCalendar = false
-		p.wbWebViewHTML = ""
 		p.recordHistory(proactive.Action{ID: s.ActionID, Name: s.Title, Kind: proactive.ActionLocal}, "Canvas", p.inputText, res, "local", 0)
 		return
 	}
 	if act, ok := p.findAction(s.ActionID); ok {
-		p.runWorkbenchAction(act, "")
+		p.runWorkbenchAction(act)
 	}
 }
 
@@ -660,7 +680,24 @@ func (p *Plugin) cancelWorkbenchRun() {
 	p.running = false
 }
 
-func (p *Plugin) runWorkbenchAction(act proactive.Action, adHocPrompt string) {
+// resetWorkbenchOutcome clears the previous result so a new one starts clean.
+func (p *Plugin) resetWorkbenchOutcome() {
+	p.running = false
+	p.outputText = ""
+	p.outputErr = ""
+	p.elapsedMs = 0
+	p.showDiff = false
+	p.diffSpans = nil
+	p.hasCalendar = false
+	p.calendarSaved = false
+	p.calendarErr = ""
+	p.wbWebViewHTML = ""
+	p.agentSteps = nil
+	p.conversation = nil
+	p.followupDraft = ""
+}
+
+func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	text := strings.TrimSpace(p.inputText)
 	if text == "" {
 		p.outputErr = "Enter, paste, or select a live demo above."
@@ -672,26 +709,11 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action, adHocPrompt string) {
 	p.runGen++
 	gen := p.runGen
 
-	if adHocPrompt != "" {
-		act.Name = "Custom Action"
-		act.Prompt = adHocPrompt
-		act.Kind = proactive.ActionAI
-	}
-
+	p.resetWorkbenchOutcome()
 	p.selectedAction = act.ID
 	p.activeTitle = act.Name
 	p.activeKind = act.Kind
 	p.running = true
-	p.outputText = ""
-	p.outputErr = ""
-	p.elapsedMs = 0
-	p.showDiff = false
-	p.diffSpans = nil
-	p.hasCalendar = false
-	p.calendarSaved = false
-	p.calendarErr = ""
-	p.wbWebViewHTML = ""
-	p.agentSteps = nil
 
 	if act.Kind == proactive.ActionAgent {
 		p.runWorkbenchAgent(scope, gen, act, text)
@@ -775,6 +797,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, gen uint64, act proactiv
 			Writable:     false,
 			Today:        time.Now().Format("2006-01-02"),
 			EnableTools:  true,
+			Files:        allowedFilePaths(text),
 		}, agent.Callbacks{
 			OnDelta: func(full string) {
 				scope.Post(func() {
@@ -919,20 +942,20 @@ func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
 }
 
 func (p *Plugin) confirmWorkbenchCalendar() {
-	if !p.hasCalendar {
+	if !p.hasCalendar || p.calendarSaved || p.calTask.Running() {
 		return
 	}
 	d := p.calendarDraft
+	p.calendarErr = ""
 	bridge := p.bridge
-	kernel.Go(p.ctx, &p.runTask, func(context.Context) (struct{}, error) {
-		return struct{}{}, bridge.CreateCalendarEvent(d.Title, d.StartISO, d.EndISO, d.Notes)
+	kernel.Go(p.ctx, &p.calTask, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
 	}, func(_ struct{}, err error) {
 		if err != nil {
 			p.calendarErr = err.Error()
 			return
 		}
 		p.calendarSaved = true
-		p.calendarErr = ""
 		p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
 	})
 }
