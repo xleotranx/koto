@@ -38,7 +38,7 @@ func settingsPermissionRow(c *ui.Context, pal native.Palette, name, tip string, 
 		ui.Text(c, status).FontSize(12).FontWeight(500).TextColor(col)
 		ui.Spacer(c)
 		if !granted {
-			b := native.Button(c, "", native.ButtonSecondary).Label(grantLabel).Tooltip(grantLabel+"…").Width(controlHeight).Height(controlHeight).Padding(0).Center().Shrink(0)
+			b := native.Button(c, "", native.ButtonSecondary).Label(grantLabel).Tooltip(grantLabel + "…").Width(controlHeight).Height(controlHeight).Padding(0).Center().Shrink(0)
 			b.Children(func() { ui.Icon(c, iconCheck()).Width(15).Height(15).TextColor(pal.Text) })
 			b.OnClick(on)
 		}
@@ -140,60 +140,10 @@ func (p *Plugin) settingsProviderView(c *ui.Context) {
 	})
 }
 
-func (p *Plugin) settingsCaptureView(c *ui.Context) {
+func (p *Plugin) settingsGeneralView(c *ui.Context) {
 	pal := native.PaletteFor(c)
-	trig := p.setTrigger.Get()
-	curHK := p.setHotkey.Get()
-	curQuick := p.setQuickAct.Get()
 
 	ui.Column(c).FillWidth().Gap(settingsGap).Children(func() {
-		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-			settingsLabel(c, pal, "Spotlight shortcut")
-			ui.Row(c).FillWidth().Wrap().Gap(fieldGap).Children(func() {
-				for _, opt := range hotkeyOptions {
-					c.Key("hk:" + opt.ID)
-					o := opt
-					native.Choice(c, o.Label, curHK == o.ID, func() {
-						if err := p.setHotkey.Set(o.ID); err != nil {
-							p.host.Toast(ui.Toast{Title: "Couldn't change the shortcut", Description: err.Error(), Type: native.ToastError})
-							return
-						}
-						p.registerHotkey()
-						p.host.Toast(ui.Toast{Title: "Shortcut updated", Description: o.Label, Type: native.ToastInfo})
-					})
-				}
-			})
-		})
-
-		c.Key("set:trigger")
-		settingsSwitch(c, pal, &trig, "Floating trigger on selection", func() {
-			_ = p.setTrigger.Set(trig)
-			p.bridge.SetMouseMonitorEnabled(trig)
-		})
-
-		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-			settingsLabel(c, pal, "Quick trigger action")
-			names := make([]string, 0, len(p.actions))
-			selName := "Interactive Checklist"
-			for _, a := range p.actions {
-				names = append(names, a.Name)
-				if a.ID == curQuick {
-					selName = a.Name
-				}
-			}
-			if len(names) > 0 {
-				c.Key("set:quickact")
-				ui.Select(c, &selName, names).Width(280).Height(controlHeight).OnChange(func() {
-					for _, a := range p.actions {
-						if a.Name == selName {
-							_ = p.setQuickAct.Set(a.ID)
-							break
-						}
-					}
-				})
-			}
-		})
-
 		if !p.headless && mygo.App.IsReady() {
 			atLogin := mygo.App.OpenAtLogin()
 			c.Key("set:login")
@@ -210,8 +160,6 @@ func (p *Plugin) settingsCaptureView(c *ui.Context) {
 				ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 				ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
 					ui.Text(c, "macOS Permissions").FontSize(13).FontWeight(600).TextColor(pal.Text)
-					settingsPermissionRow(c, pal, "Accessibility", "Needed for selection capture & Ghost Replace",
-						p.bridge.AccessibilityTrusted(), "Grant Accessibility", p.bridge.RequestAccessibility)
 					settingsPermissionRow(c, pal, "Screen Recording", "Needed for Screen OCR",
 						p.bridge.ScreenCaptureTrusted(), "Grant Screen Recording", p.bridge.RequestScreenCapture)
 				})

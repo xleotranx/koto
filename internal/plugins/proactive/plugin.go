@@ -1,6 +1,6 @@
 // Package proactive implements Koto's main plugin: proactive text detection,
-// AI action triage, Ghost Edit with word diff and safe in-place Replace/Undo,
-// Living OS actions, Magic Ink interactive WebView widgets, floating Spotlight, and Canvas UI.
+// AI action triage, Ghost Edit with word diff, Living OS actions, Magic Ink
+// interactive WebView widgets, and Canvas UI.
 package proactive
 
 import (
@@ -44,14 +44,6 @@ const (
 	tabHistory
 )
 
-type spotlightStage int
-
-const (
-	spotOff spotlightStage = iota
-	spotInput
-	spotResult
-)
-
 type providerPreset struct {
 	ID      string
 	Label   string
@@ -67,23 +59,12 @@ var providerPresets = []providerPreset{
 	{ID: "custom", Label: "Custom OpenAI-Compatible", BaseURL: "", Model: ""},
 }
 
-var hotkeyOptions = []struct {
-	ID    string
-	Label string
-	Acc   string
-}{
-	{ID: "alt-t", Label: "Option + T", Acc: "alt+t"},
-	{ID: "alt-q", Label: "Option + Q", Acc: "alt+q"},
-	{ID: "cmd-shift-t", Label: "Cmd + Shift + T", Acc: "cmd+shift+t"},
-	{ID: "cmd-alt-t", Label: "Cmd + Option + T", Acc: "cmd+alt+t"},
-}
-
 // Option customizes Plugin construction (used in tests).
 type Option func(*Plugin)
 
-// WithPanel borrows the shell window for both the canvas and selection sessions.
-func WithPanel(win *mygo.Window, fit func(int, int)) Option {
-	return func(p *Plugin) { p.panel = win; p.fitPanel = fit }
+// WithPanel lets the canvas fit the shell panel to its content.
+func WithPanel(fit func(int, int)) Option {
+	return func(p *Plugin) { p.fitPanel = fit }
 }
 
 // WithDesktop lets the user pin widgets to the desktop, in windows open makes.
@@ -96,7 +77,7 @@ func WithBridge(b platform.Bridge) Option {
 	return func(p *Plugin) { p.bridge = b }
 }
 
-// WithHeadless disables native tray/floating windows even if mygo.App.IsReady().
+// WithHeadless disables native tray surfaces even if mygo.App.IsReady().
 func WithHeadless() Option {
 	return func(p *Plugin) { p.headless = true }
 }
@@ -125,15 +106,10 @@ type Plugin struct {
 	db *store.Store
 
 	// Persistent settings
-	setPreset   *kernel.Setting[string]
-	setBaseURL  *kernel.Setting[string]
-	setModel    *kernel.Setting[string]
-	setTrigger  *kernel.Setting[bool]
-	setHotkey   *kernel.Setting[string]
-	setQuickAct *kernel.Setting[string]
-	setDesk     *kernel.Setting[bool] // whether the desktop widgets show
-
-	hotkeyScope *kernel.Scope // holds the global Spotlight command
+	setPreset  *kernel.Setting[string]
+	setBaseURL *kernel.Setting[string]
+	setModel   *kernel.Setting[string]
+	setDesk    *kernel.Setting[bool] // whether the desktop widgets show
 
 	// Secrets & provider UI state
 	apiKey          string
@@ -204,7 +180,6 @@ type Plugin struct {
 	editing       bool
 	editIsNew     bool
 	editDraft     proactive.Action
-	editAppBoost  string
 	editErr       string
 	liveTestInput string
 	liveTestOut   string
@@ -212,59 +187,7 @@ type Plugin struct {
 	liveTestRun   bool
 	liveTestTask  kernel.Task
 
-	// Global / floating Spotlight & Trigger state
-	panel           *mygo.Window
-	spotOriginal    string // immutable AX source for verified Replace and Undo
-	savedMode       canvasMode
-	savedExpanded   bool
-	spotFocus       bool
-	trigWin         *mygo.Window
-	tray            *mygo.Tray
-	spotWebView     shell.WebView
-	spotStage       spotlightStage
-	spotScroll      bool
-	spotTriage      kernel.Task
-	spotProposals   []proactive.Action
-	spotTriageErr   string
-	spotSel         proactive.SelectionContext
-	spotQuery       string
-	spotHighlight   int
-	spotActionID    string
-	spotTitle       string
-	spotKind        proactive.ActionKind
-	spotRunning     bool
-	spotOutput      string
-	spotErr         string
-	spotElapsedMs   int
-	spotPinned      bool
-	spotShowDiff    bool
-	spotDiffSpans   []detect.DiffSpan
-	spotApplied     string // what Replace wrote and Undo takes back
-	spotMode        proactive.OutputMode
-	spotCopied      bool
-	spotEditFailed  bool
-	spotFollowup    string
-	spotHistory     []llm.Message
-	spotCalDraft    proactive.CalendarDraft
-	spotHasCal      bool
-	spotCalSaved    bool
-	spotCalErr      string
-	spotSuggestions []proactive.Suggestion
-	spotGen         uint64
-	spotScope       *kernel.Scope
-	spotTask        kernel.Task
-	spotCalTask     *kernel.Task // of this result; a later one gets its own
-	spotWebHTML     string
-	spotWidget      string // as wbWidget
-	spotState       string // as wbState
-	spotProposed    bool   // spotOutput is a rewrite the agent proposed
-	spotMarkdown    markdown.Options
-
-	trigSel    proactive.SelectionContext
-	trigAnchor platform.Point
-	trigUpward bool // the selection lies below trigAnchor
-	trigWidth  int  // what the pill needs for its label, as last laid out
-
+	tray    *mygo.Tray
 	ocrTask kernel.Task
 
 	desk    []*deskWidget
@@ -327,9 +250,6 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.setPreset = kernel.NewSetting(c, "provider-preset", "opencode-go")
 	p.setBaseURL = kernel.NewSetting(c, "base-url", llm.DefaultBaseURL)
 	p.setModel = kernel.NewSetting(c, "model", llm.DefaultModel)
-	p.setTrigger = kernel.NewSetting(c, "floating-trigger", true)
-	p.setHotkey = kernel.NewSetting(c, "hotkey", "alt-t")
-	p.setQuickAct = kernel.NewSetting(c, "quick-action", "magic-checklist")
 	p.setDesk = kernel.NewSetting(c, "desktop-widgets", true)
 
 	p.customBaseDraft = p.setBaseURL.Get()
@@ -354,9 +274,9 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		Title:  "AI Provider",
 		Render: p.settingsProviderView,
 	})
-	kernel.Contribute(c, settings.Sections, "proactive.capture", 20, settings.Section{
-		Title:  "Capture & Shortcuts",
-		Render: p.settingsCaptureView,
+	kernel.Contribute(c, settings.Sections, "proactive.general", 20, settings.Section{
+		Title:  "General",
+		Render: p.settingsGeneralView,
 	})
 
 	p.registerCommands(c)
@@ -364,7 +284,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	if !p.headless && mygo.App.IsReady() {
 		c.Post(func() {
 			p.loadSecretKeyAsync()
-			p.initNativeSurfaces()
+			p.initTray()
 			p.restoreDesktop()
 		})
 	}
@@ -372,20 +292,13 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 }
 
 func (p *Plugin) registerCommands(c *kernel.Context) {
-	p.registerHotkey()
-	kernel.Contribute(c, kernel.Commands, "proactive.spotlight.inapp", 1, kernel.Command{
-		Title: "Spotlight…",
-		Menu:  "Actions",
-		Keys:  []string{"cmd+k"},
-		Run:   p.triggerInAppSpotlight,
-	})
 	if p.bridge.SupportsNative() {
 		kernel.Contribute(c, kernel.Commands, "proactive.ocr", 2, kernel.Command{
 			Title:  "Scan Screen (OCR)…",
 			Menu:   "Actions",
 			Keys:   []string{"cmd+shift+o"},
 			Global: "cmd+shift+o",
-			Run:    func() { p.startScreenOCR(false) },
+			Run:    p.startScreenOCR,
 		})
 	}
 	if p.openDesk != nil {
@@ -408,14 +321,6 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 		Keys:  []string{"cmd+shift+p"},
 		Run: func() {
 			p.expanded = true
-			if p.spotStage != spotOff {
-				if !p.spotRunning {
-					p.spotStage = spotInput
-					p.spotQuery = ""
-					p.proposeSelectionActions()
-				}
-				return
-			}
 			p.viewSource = p.hasOutcome() && !p.running
 			p.proposeSmartActions()
 		},
@@ -424,16 +329,7 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 		Title: "Toggle Word Diff",
 		Menu:  "Actions",
 		Keys:  []string{"cmd+d"},
-		Run: func() {
-			switch p.spotStage {
-			case spotInput:
-				return
-			case spotResult:
-				p.spotShowDiff = !p.spotShowDiff
-			case spotOff:
-				p.showDiff = !p.showDiff
-			}
-		},
+		Run:   func() { p.showDiff = !p.showDiff },
 	})
 	kernel.Contribute(c, kernel.Commands, "proactive.speak", 6, kernel.Command{
 		Title: "Speak Output",
@@ -461,53 +357,12 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 	})
 }
 
-// registerHotkey binds the global Spotlight shortcut the settings name, in
-// place of the one before.
-func (p *Plugin) registerHotkey() {
-	if p.hotkeyScope != nil {
-		p.hotkeyScope.Dispose()
-	}
-	p.hotkeyScope = p.ctx.NewScope()
-	kernel.Contribute(p.hotkeyScope, kernel.Commands, "proactive.spotlight.global", 0, kernel.Command{
-		Title:  "Open Spotlight",
-		Menu:   "Actions",
-		Global: p.currentHotkeyAcc(),
-		Run:    p.triggerGlobalSpotlight,
-	})
-}
-
-func (p *Plugin) currentHotkeyAcc() string {
-	id := p.setHotkey.Get()
-	for _, opt := range hotkeyOptions {
-		if opt.ID == id {
-			return opt.Acc
-		}
-	}
-	return hotkeyOptions[0].Acc
-}
-
-// hotkeyHint is the global Spotlight shortcut as macOS writes it, such as ⌥T.
-func (p *Plugin) hotkeyHint() string {
-	return strings.NewReplacer("cmd", "⌘", "shift", "⇧", "alt", "⌥", "t", "T", "q", "Q", "+", "").Replace(p.currentHotkeyAcc())
-}
-
 func (p *Plugin) cleanupRuntime() {
-	p.bridge.StopMouseMonitor()
-	p.bridge.ReleaseTarget(p.spotSel.TargetID)
-	p.bridge.ReleaseTarget(p.trigSel.TargetID)
 	p.bridge.StopSpeaking()
 	p.closeDesktop()
 	if p.wbWebView != nil {
 		p.wbWebView.Close()
 		p.wbWebView = nil
-	}
-	if p.spotWebView != nil {
-		p.spotWebView.Close()
-		p.spotWebView = nil
-	}
-	if p.trigWin != nil {
-		p.trigWin.Destroy()
-		p.trigWin = nil
 	}
 	if p.tray != nil {
 		p.tray.Destroy()
@@ -677,21 +532,6 @@ func (p *Plugin) proposeSmartActions() {
 	})
 }
 
-func (p *Plugin) proposeSelectionActions() {
-	if strings.TrimSpace(p.spotSel.Text) == "" {
-		return
-	}
-	p.spotTriageErr = ""
-	p.spotProposals = nil
-	p.requestProposals(&p.spotTriage, p.spotSel, func(list []proactive.ProposedAction, msg string) {
-		p.spotTriageErr = msg
-		for _, pa := range list {
-			p.spotProposals = append(p.spotProposals, proposedAction(pa))
-		}
-		p.spotHighlight = 0
-	})
-}
-
 func (p *Plugin) requestProposals(task *kernel.Task, sel proactive.SelectionContext, done func([]proactive.ProposedAction, string)) {
 	msgs := BuildTriagePrompt(sel)
 	baseURL := p.setBaseURL.Get()
@@ -778,27 +618,19 @@ func (p *Plugin) confirmWorkbenchCalendar() {
 	})
 }
 
-// finishCalendarSave reports a save on the card that holds its task now: a
-// selection result can move to the canvas while its event is being saved.
+// finishCalendarSave reports a save on the card that still holds its task.
 func (p *Plugin) finishCalendarSave(task *kernel.Task, d proactive.CalendarDraft, err error) {
-	var saved *bool
-	var failure *string
-	switch task {
-	case p.calTask:
-		saved, failure = &p.calendarSaved, &p.calendarErr
-	case p.spotCalTask:
-		saved, failure = &p.spotCalSaved, &p.spotCalErr
-	default:
+	if task != p.calTask {
 		if err != nil {
 			p.calendarFailedToast(d, err)
 		}
 		return
 	}
 	if err != nil {
-		*failure = err.Error()
+		p.calendarErr = err.Error()
 		return
 	}
-	*saved = true
+	p.calendarSaved = true
 }
 
 func (p *Plugin) testProviderConnection() {
@@ -824,7 +656,7 @@ func (p *Plugin) testProviderConnection() {
 	})
 }
 
-func (p *Plugin) startScreenOCR(openSpotlight bool) {
+func (p *Plugin) startScreenOCR() {
 	if !p.bridge.SupportsNative() {
 		p.host.Toast(ui.Toast{Title: "Screen OCR is only available on macOS", Type: native.ToastInfo})
 		return
@@ -840,15 +672,6 @@ func (p *Plugin) startScreenOCR(openSpotlight bool) {
 		if strings.TrimSpace(text) == "" {
 			return
 		}
-		if openSpotlight {
-			p.openSpotlightWithSelection(proactive.SelectionContext{
-				Text:    text,
-				AppName: "Screen OCR",
-				Source:  "ocr",
-			}, p.bridge.CursorPos())
-			return
-		}
-		p.endSelection()
 		p.setSource(text)
 		p.showTab(tabRun)
 	})
@@ -856,12 +679,6 @@ func (p *Plugin) startScreenOCR(openSpotlight bool) {
 
 func (p *Plugin) speakActive() {
 	text := p.outputText
-	if p.spotStage == spotInput {
-		text = p.spotSel.Text
-	}
-	if p.spotStage == spotResult {
-		text = p.spotOutput
-	}
 	if strings.TrimSpace(text) == "" {
 		return
 	}
@@ -886,6 +703,16 @@ type llmResult struct {
 	ElapsedMs int
 	// WidgetState is what the user did in the widget a follow-up replaces, or "".
 	WidgetState string
+}
+
+// BuildLLMReq constructs a streaming llm.Request cleanly.
+func BuildLLMReq(baseURL, apiKey, model string, msgs []llm.Message) llm.Request {
+	return llm.Request{
+		BaseURL:  baseURL,
+		APIKey:   apiKey,
+		Model:    model,
+		Messages: msgs,
+	}
 }
 
 func friendlyLLMError(err error) string {

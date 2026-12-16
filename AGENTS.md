@@ -1,7 +1,7 @@
 # AGENTS.md — Koto
 
-Koto is a native macOS desktop utility built on `github.com/xleotranx/wada-kit` (`module koto`) that turns selected text into proactive actions:
-1. **Ghost Edit**: streaming AI rewrites with word-level diff and safe verified in-place Replace & Undo.
+Koto is a native macOS desktop utility built on `github.com/xleotranx/wada-kit` (`module koto`) that turns text into proactive actions:
+1. **Ghost Edit**: streaming AI rewrites with word-level diff.
 2. **Living Actions**: 0 ms deterministic transforms (JSON, URLs, JWT/Base64, file paths) and 1-click macOS actions (Calendar events).
 3. **Magic Ink**: live sandboxed HTML/SVG/JS interactive widgets (checklists, sortable tables, diagrams, on-demand GenUI).
 

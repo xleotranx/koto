@@ -27,7 +27,7 @@ type OutputMode string
 
 const (
 	OutputShow    OutputMode = "show"    // Show only
-	OutputReplace OutputMode = "replace" // Offer safe in-place Replace & Undo when writable
+	OutputReplace OutputMode = "replace" // Text result meant to replace the source
 	OutputCopy    OutputMode = "copy"    // Auto-copy result and notify
 )
 
@@ -44,7 +44,6 @@ type Action struct {
 	OutputMode    OutputMode `json:"output_mode"`
 	Pinned        bool       `json:"pinned"`
 	ModelOverride string     `json:"model_override,omitempty"`
-	AppBoost      []string   `json:"app_boost,omitempty"` // App names or bundle IDs that list the action first in Spotlight
 	UsageCount    int        `json:"usage_count"`
 	LastUsedAt    int64      `json:"last_used_at"`
 }
@@ -78,16 +77,15 @@ type CalendarDraft struct {
 
 // Suggestion is a proactive action recommendation surfaced for the current context.
 type Suggestion struct {
-	ActionID    string
-	Title       string
-	Subtitle    string
-	Badge       string
-	Kind        ActionKind
-	Score       int
-	Replaceable bool
-	FilePath    string
-	FileLine    int
-	RunLocal    func(ctx context.Context, sel SelectionContext) (string, error)
+	ActionID string
+	Title    string
+	Subtitle string
+	Badge    string
+	Kind     ActionKind
+	Score    int
+	FilePath string
+	FileLine int
+	RunLocal func(ctx context.Context, sel SelectionContext) (string, error)
 }
 
 // Detector inspects a selection context in <1ms and returns ranked suggestions.

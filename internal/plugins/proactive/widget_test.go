@@ -52,12 +52,7 @@ func TestOnlyTheWidgetShows(t *testing.T) {
 		r.runWorkbenchAction(r.action(t, id))
 		r.h.Flush()
 		checkWidget(t, id+" in canvas", r.outputText, want, r.wbWebViewHTML, r.activeKind)
-
-		r.triggerGlobalSpotlight()
-		r.executeSpotlightAction(r.action(t, id), "")
-		r.h.Flush()
-		checkWidget(t, id+" on selection", r.spotOutput, want, r.spotWebHTML, r.spotKind)
-		if len(r.history) != 2 || r.history[0].Kind != proactive.ActionMagicInk || r.history[0].OutputText != want {
+		if len(r.history) != 1 || r.history[0].Kind != proactive.ActionMagicInk || r.history[0].OutputText != want {
 			t.Errorf("%s: history = %+v", id, r.history)
 		}
 
@@ -144,11 +139,11 @@ func TestAgentRewriteNextToAWidget(t *testing.T) {
 	}))
 	defer srv.Close()
 	_ = r.setBaseURL.Set(srv.URL)
-	r.triggerGlobalSpotlight()
-	r.executeSpotlightAction(r.action(t, "proactive-agent"), "tidy it and list the tasks")
+	r.inputText = "old text"
+	r.runWorkbenchAction(r.action(t, "proactive-agent"))
 	r.h.Flush()
-	if r.spotOutput != "new text" || r.spotWebHTML == "" {
-		t.Fatalf("output = %q, err = %q", r.spotOutput, r.spotErr)
+	if r.outputText != "new text" || r.wbWebViewHTML == "" {
+		t.Fatalf("output = %q, err = %q", r.outputText, r.outputErr)
 	}
 	var outputs []string
 	for _, e := range r.history {
@@ -156,10 +151,6 @@ func TestAgentRewriteNextToAWidget(t *testing.T) {
 	}
 	if len(outputs) != 2 || !slices.Contains(outputs, "new text") || !slices.Contains(outputs, `{"items":[{"text":"a"}]}`) {
 		t.Errorf("history = %q", outputs)
-	}
-	r.clickPanel(t, "Replace")
-	if r.bridge.applied != "new text" {
-		t.Errorf("Replace wrote %q", r.bridge.applied)
 	}
 }
 
@@ -175,32 +166,24 @@ func TestPromoteWidgetLeavesARewriteAlone(t *testing.T) {
 // one, even when they did nothing in the one between.
 func TestFollowupKeepsWhatTheUserDid(t *testing.T) {
 	const did, carried = `{"n":"5"}`, `{&#34;n&#34;:&#34;5&#34;}`
-	for _, onSelection := range []bool{false, true} {
-		r := newWidgetRig(t)
-		run, followup, doc := r.runWorkbenchAction, r.runWorkbenchFollowup, &r.wbWebViewHTML
-		r.inputText = "move the design review"
-		if onSelection {
-			r.triggerGlobalSpotlight()
-			run = func(a proactive.Action) { r.executeSpotlightAction(a, "") }
-			followup, doc = r.runSpotlightFollowup, &r.spotWebHTML
-		}
-		run(r.action(t, "magic-widget"))
+	r := newWidgetRig(t)
+	r.inputText = "move the design review"
+	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.h.Flush()
+	web := r.host.WebViews[0]
+	for i, state := range []string{did, ""} {
+		web.EvalFunc = reporting(state, 0)
+		r.runWorkbenchFollowup("bigger")
 		r.h.Flush()
-		web := r.host.WebViews[0]
-		for i, state := range []string{did, ""} {
-			web.EvalFunc = reporting(state, 0)
-			followup("bigger")
-			r.h.Flush()
-			if !strings.Contains(*doc, carried) {
-				t.Errorf("on selection = %v: follow-up %d lost what the user did", onSelection, i+1)
-			}
+		if !strings.Contains(r.wbWebViewHTML, carried) {
+			t.Errorf("follow-up %d lost what the user did", i+1)
 		}
-		run(r.action(t, "magic-widget"))
-		r.h.Flush()
-		followup("smaller")
-		r.h.Flush()
-		if strings.Contains(*doc, carried) {
-			t.Errorf("on selection = %v: a new widget starts with the old one's state", onSelection)
-		}
+	}
+	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.h.Flush()
+	r.runWorkbenchFollowup("smaller")
+	r.h.Flush()
+	if strings.Contains(r.wbWebViewHTML, carried) {
+		t.Error("a new widget starts with the old one's state")
 	}
 }

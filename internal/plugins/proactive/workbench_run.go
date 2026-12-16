@@ -21,17 +21,6 @@ import (
 )
 
 func (p *Plugin) runWorkbenchCurrent() {
-	if p.spotStage != spotOff {
-		if p.spotRunning {
-			p.cancelSpotlightRun()
-			p.spotStage = spotInput
-			return
-		}
-		if p.spotStage == spotInput {
-			p.submitSelection()
-		}
-		return
-	}
 	if p.running {
 		p.cancelWorkbenchRun()
 		return
@@ -227,7 +216,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 	providerID := p.setPreset.Get()
 	runner := p.agentRunner
 	urls := p.allowedURLs(act, text)
-	sysPrompt := AgentSystemPrompt("Koto", time.Now().Format("2006-01-02"), false, act.Prompt)
+	sysPrompt := AgentSystemPrompt("Koto", time.Now().Format("2006-01-02"), act.Prompt)
 
 	kernel.Go(scope, &p.runTask, func(ctx context.Context) (agent.Outcome, error) {
 		return runner.Run(ctx, agent.Request{
@@ -238,7 +227,6 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 			SystemPrompt: sysPrompt,
 			UserText:     text,
 			AppName:      "Koto",
-			Writable:     false,
 			Today:        time.Now().Format("2006-01-02"),
 			EnableTools:  true,
 			Files:        allowedFilePaths(text),

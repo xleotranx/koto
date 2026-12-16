@@ -3,7 +3,6 @@ package store
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -190,7 +189,7 @@ func (s *Store) ListActions() ([]proactive.Action, error) {
 	rows, err := s.db.Query(`
 		SELECT id, preset_id, name, description, category, icon, kind, prompt,
 		       output_mode, pinned,
-		       model_override, app_boost, usage_count, last_used_at
+		       model_override, usage_count, last_used_at
 		FROM actions
 		ORDER BY sort_order ASC, name ASC`)
 	if err != nil {
@@ -201,25 +200,21 @@ func (s *Store) ListActions() ([]proactive.Action, error) {
 	var out []proactive.Action
 	for rows.Next() {
 		var (
-			a           proactive.Action
-			kind        string
-			outputMode  string
-			pinned      int
-			appBoostRaw string
+			a          proactive.Action
+			kind       string
+			outputMode string
+			pinned     int
 		)
 		if err := rows.Scan(
 			&a.ID, &a.PresetID, &a.Name, &a.Description, &a.Category, &a.Icon, &kind, &a.Prompt,
 			&outputMode, &pinned,
-			&a.ModelOverride, &appBoostRaw, &a.UsageCount, &a.LastUsedAt,
+			&a.ModelOverride, &a.UsageCount, &a.LastUsedAt,
 		); err != nil {
 			return nil, err
 		}
 		a.Kind = proactive.ActionKind(kind)
 		a.OutputMode = proactive.OutputMode(outputMode)
 		a.Pinned = pinned != 0
-		if appBoostRaw != "" {
-			_ = json.Unmarshal([]byte(appBoostRaw), &a.AppBoost)
-		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -247,10 +242,6 @@ func (s *Store) SaveAction(a proactive.Action) error {
 }
 
 func (s *Store) upsertAction(a proactive.Action, order int) error {
-	boostBytes, err := json.Marshal(a.AppBoost)
-	if err != nil {
-		return err
-	}
 	if a.Kind == "" {
 		a.Kind = proactive.ActionAI
 	}
@@ -263,12 +254,12 @@ func (s *Store) upsertAction(a proactive.Action, order int) error {
 	if a.Icon == "" {
 		a.Icon = "sparkles"
 	}
-	_, err = s.db.Exec(`
+	_, err := s.db.Exec(`
 		INSERT INTO actions (
 			id, preset_id, sort_order, name, description, category, icon, kind, prompt,
 			output_mode, pinned,
-			model_override, app_boost, usage_count, last_used_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			model_override, usage_count, last_used_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			preset_id = excluded.preset_id,
 			name = excluded.name,
@@ -279,11 +270,10 @@ func (s *Store) upsertAction(a proactive.Action, order int) error {
 			prompt = excluded.prompt,
 			output_mode = excluded.output_mode,
 			pinned = excluded.pinned,
-			model_override = excluded.model_override,
-			app_boost = excluded.app_boost`,
+			model_override = excluded.model_override`,
 		a.ID, a.PresetID, order, a.Name, a.Description, a.Category, a.Icon, string(a.Kind), a.Prompt,
 		string(a.OutputMode), boolInt(a.Pinned),
-		a.ModelOverride, string(boostBytes), a.UsageCount, a.LastUsedAt,
+		a.ModelOverride, a.UsageCount, a.LastUsedAt,
 	)
 	return err
 }

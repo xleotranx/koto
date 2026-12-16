@@ -11,7 +11,7 @@ import (
 
 func TestProactiveDetectors(t *testing.T) {
 	// 1. JSON
-	sugs := Suggest(proactive.SelectionContext{Text: `{"b":2,"a":1}`, Writable: true})
+	sugs := Suggest(proactive.SelectionContext{Text: `{"b":2,"a":1}`})
 	if len(sugs) == 0 || sugs[0].ActionID != "local-json-format" {
 		t.Fatalf("expected local-json-format first, got %+v", sugs)
 	}
@@ -37,20 +37,16 @@ func TestProactiveDetectors(t *testing.T) {
 		t.Fatalf("expected JWT decode, got %+v", sugs)
 	}
 
-	// 4. Calendar meeting text + Slack reply boost
-	sugs = Suggest(proactive.SelectionContext{Text: "Let's sync tomorrow 3pm about Q4 launch", AppName: "Slack"})
+	// 4. Calendar meeting text
+	sugs = Suggest(proactive.SelectionContext{Text: "Let's sync tomorrow 3pm about Q4 launch"})
 	foundCal := false
-	foundReply := false
 	for _, s := range sugs {
 		if s.ActionID == "calendar-event" {
 			foundCal = true
 		}
-		if s.ActionID == "reply-draft" {
-			foundReply = true
-		}
 	}
-	if !foundCal || !foundReply {
-		t.Fatalf("expected calendar-event and reply-draft in Slack, got %+v", sugs)
+	if !foundCal {
+		t.Fatalf("expected calendar-event, got %+v", sugs)
 	}
 }
 

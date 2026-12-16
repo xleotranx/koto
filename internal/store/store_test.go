@@ -25,7 +25,6 @@ func TestStoreActionsAndHistoryFTS(t *testing.T) {
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputReplace,
 			Pinned:      true,
-			AppBoost:    []string{"Slack", "Mail"},
 		},
 		{
 			ID:          "magic-checklist",
@@ -45,10 +44,6 @@ func TestStoreActionsAndHistoryFTS(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("ListActions = %d, err=%v", len(list), err)
 	}
-	if len(list[0].AppBoost) != 2 || list[0].AppBoost[0] != "Slack" {
-		t.Fatalf("AppBoost not preserved: %+v", list[0].AppBoost)
-	}
-
 	edited := list[0]
 	edited.Name = "My Rewrite"
 	if err := s.SaveAction(edited); err != nil {

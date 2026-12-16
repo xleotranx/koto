@@ -182,6 +182,35 @@ func (p *Plugin) saveDeskPlace(d *deskWidget) {
 	p.saveDeskWidget(d)
 }
 
+func (p *Plugin) applyFloatingTheme(c *ui.Context) native.Palette {
+	c.SetTheme(native.Theme(p.isDark()))
+	return native.PaletteFor(c)
+}
+
+func clampToDisplay(x, y, w, h int) (int, int) {
+	if !mygo.App.IsReady() {
+		return x, y
+	}
+	disp := mygo.Screen.DisplayNearestPoint(mygo.Point{X: x, Y: y})
+	wa := disp.WorkArea
+	if wa.Width <= 0 || wa.Height <= 0 {
+		return x, y
+	}
+	if x+w > wa.X+wa.Width-8 {
+		x = wa.X + wa.Width - w - 8
+	}
+	if x < wa.X+8 {
+		x = wa.X + 8
+	}
+	if y+h > wa.Y+wa.Height-8 {
+		y = wa.Y + wa.Height - h - 8
+	}
+	if y < wa.Y+8 {
+		y = wa.Y + 8
+	}
+	return x, y
+}
+
 func (p *Plugin) closeDesktop() {
 	for _, d := range p.desk {
 		p.saveDeskPlace(d)
@@ -288,7 +317,6 @@ func (p *Plugin) removeDeskWidget(d *deskWidget) {
 // refineDeskWidget opens d in the panel, where a follow-up changes it and Pin
 // puts the result back in its place.
 func (p *Plugin) refineDeskWidget(d *deskWidget) {
-	p.endSelection()
 	p.setSource(d.Input)
 	act, _ := p.findAction("magic-widget")
 	p.selectedAction, p.activeTitle, p.activeKind = "magic-widget", d.Title, proactive.ActionMagicInk

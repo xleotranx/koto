@@ -51,25 +51,23 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	if isJSON(text) {
 		out = append(out,
 			proactive.Suggestion{
-				ActionID:    "local-json-format",
-				Title:       "Format JSON",
-				Subtitle:    "Pretty-print with 2-space indent · 0ms",
-				Badge:       "Instant",
-				Kind:        proactive.ActionLocal,
-				Score:       98,
-				Replaceable: true,
+				ActionID: "local-json-format",
+				Title:    "Format JSON",
+				Subtitle: "Pretty-print with 2-space indent · 0ms",
+				Badge:    "Instant",
+				Kind:     proactive.ActionLocal,
+				Score:    98,
 				RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 					return formatJSON(text)
 				},
 			},
 			proactive.Suggestion{
-				ActionID:    "local-json-minify",
-				Title:       "Minify JSON",
-				Subtitle:    "Compact single-line JSON · 0ms",
-				Badge:       "Instant",
-				Kind:        proactive.ActionLocal,
-				Score:       76,
-				Replaceable: true,
+				ActionID: "local-json-minify",
+				Title:    "Minify JSON",
+				Subtitle: "Compact single-line JSON · 0ms",
+				Badge:    "Instant",
+				Kind:     proactive.ActionLocal,
+				Score:    76,
 				RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 					return minifyJSON(text)
 				},
@@ -80,13 +78,12 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	// 2. Clean Tracking URL (0ms deterministic)
 	if cleaned, subtitle, ok := tryCleanURL(text); ok {
 		out = append(out, proactive.Suggestion{
-			ActionID:    "local-clean-url",
-			Title:       "Clean Tracking URL",
-			Subtitle:    subtitle,
-			Badge:       "Instant",
-			Kind:        proactive.ActionLocal,
-			Score:       97,
-			Replaceable: true,
+			ActionID: "local-clean-url",
+			Title:    "Clean Tracking URL",
+			Subtitle: subtitle,
+			Badge:    "Instant",
+			Kind:     proactive.ActionLocal,
+			Score:    97,
 			RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 				return cleaned, nil
 			},
@@ -96,13 +93,12 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	// 3. JWT / Base64 Decode (0ms deterministic)
 	if decoded, label, subtitle, ok := tryDecodeToken(text); ok {
 		out = append(out, proactive.Suggestion{
-			ActionID:    "local-decode-token",
-			Title:       label,
-			Subtitle:    subtitle,
-			Badge:       "Instant",
-			Kind:        proactive.ActionLocal,
-			Score:       95,
-			Replaceable: false,
+			ActionID: "local-decode-token",
+			Title:    label,
+			Subtitle: subtitle,
+			Badge:    "Instant",
+			Kind:     proactive.ActionLocal,
+			Score:    95,
 			RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 				return decoded, nil
 			},
@@ -113,15 +109,14 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	if path, line, ok := FilePath(text); ok {
 		out = append(out,
 			proactive.Suggestion{
-				ActionID:    "os-open-path",
-				Title:       "Open File Path",
-				Subtitle:    text,
-				Badge:       "Living Action",
-				Kind:        proactive.ActionOS,
-				Score:       92,
-				FilePath:    path,
-				FileLine:    line,
-				Replaceable: false,
+				ActionID: "os-open-path",
+				Title:    "Open File Path",
+				Subtitle: text,
+				Badge:    "Living Action",
+				Kind:     proactive.ActionOS,
+				Score:    92,
+				FilePath: path,
+				FileLine: line,
 			},
 			proactive.Suggestion{
 				ActionID: "proactive-agent",
@@ -200,41 +195,17 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 		sorted := sortDedupeLines(lines)
 		if sorted != text {
 			out = append(out, proactive.Suggestion{
-				ActionID:    "local-sort-lines",
-				Title:       "Sort & Dedupe Lines",
-				Subtitle:    "Alphabetical unique lines · 0ms",
-				Badge:       "Instant",
-				Kind:        proactive.ActionLocal,
-				Score:       62,
-				Replaceable: true,
+				ActionID: "local-sort-lines",
+				Title:    "Sort & Dedupe Lines",
+				Subtitle: "Alphabetical unique lines · 0ms",
+				Badge:    "Instant",
+				Kind:     proactive.ActionLocal,
+				Score:    62,
 				RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 					return sorted, nil
 				},
 			})
 		}
-	}
-
-	// 10. Context App & Writable Boosts
-	if sel.Writable {
-		out = append(out, proactive.Suggestion{
-			ActionID:    "rewrite",
-			Title:       "Ghost Rewrite",
-			Subtitle:    "Improve clarity & flow with word-level diff",
-			Badge:       "Ghost Edit",
-			Kind:        proactive.ActionAI,
-			Score:       85,
-			Replaceable: true,
-		})
-	}
-	if isMessagingApp(sel.AppName, sel.BundleID) && !sel.Writable {
-		out = append(out, proactive.Suggestion{
-			ActionID: "reply-draft",
-			Title:    "Draft Reply",
-			Subtitle: "Write a ready-to-send response for " + sel.AppName,
-			Badge:    sel.AppName,
-			Kind:     proactive.ActionAI,
-			Score:    86,
-		})
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {
@@ -419,14 +390,4 @@ func sortDedupeLines(lines []string) string {
 	}
 	sort.Strings(uniq)
 	return strings.Join(uniq, "\n")
-}
-
-func isMessagingApp(appName, bundleID string) bool {
-	low := strings.ToLower(appName + " " + bundleID)
-	for _, k := range []string{"slack", "mail", "messages", "discord", "telegram", "teams", "outlook"} {
-		if strings.Contains(low, k) {
-			return true
-		}
-	}
-	return false
 }

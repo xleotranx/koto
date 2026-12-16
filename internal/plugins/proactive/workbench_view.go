@@ -125,8 +125,7 @@ func (p *Plugin) renderProactiveCards(c *ui.Context, pal native.Palette, act pro
 	})
 }
 
-// panelOutput binds the shared result view to a single session. A global
-// selection can stream independently of a draft already running in Koto.
+// panelOutput binds the result view to the current run.
 type panelOutput struct {
 	actionID, activeTitle, outputText, outputErr                      string
 	activeKind                                                        proactive.ActionKind
@@ -145,24 +144,6 @@ type panelOutput struct {
 }
 
 func (p *Plugin) currentOutput() panelOutput {
-	if p.spotStage == spotResult {
-		return panelOutput{
-			actionID: p.spotActionID, activeTitle: p.spotTitle, activeKind: p.spotKind,
-			outputText: p.spotOutput, outputErr: p.spotErr, running: p.spotRunning, copied: p.spotCopied, elapsedMs: p.spotElapsedMs,
-			diffSpans: p.spotDiffSpans, showDiff: &p.spotShowDiff,
-			hasWidget: p.spotWebHTML != "", webView: p.spotWebView, markdown: &p.spotMarkdown,
-			hasCalendar: p.spotHasCal, calendarDraft: p.spotCalDraft, calendarSaved: p.spotCalSaved, calendarErr: p.spotCalErr, confirm: p.confirmSpotlightCalendar,
-			widget: p.spotWidget, input: p.spotSel.Text, state: p.spotState,
-			canRefine: len(p.spotHistory) > 0, followupDraft: &p.spotFollowup, refine: p.runSpotlightFollowup,
-			copy: func(text string) {
-				if err := p.host.Copy(text); err != nil {
-					p.host.Toast(ui.Toast{Title: "Couldn’t copy text", Description: err.Error(), Type: native.ToastError})
-					return
-				}
-				p.hideSpotlight()
-			},
-		}
-	}
 	return panelOutput{
 		actionID: p.selectedAction, activeTitle: p.activeTitle, activeKind: p.activeKind,
 		outputText: p.outputText, outputErr: p.outputErr, running: p.running, elapsedMs: p.elapsedMs,
@@ -362,7 +343,6 @@ func (p *Plugin) recipesView(c *ui.Context) {
 					p.editErr = ""
 					p.liveTestOut = ""
 					p.liveTestErr = ""
-					p.editAppBoost = ""
 					p.editDraft = proactive.Action{
 						ID:         fmt.Sprintf("custom-%d", time.Now().UnixMilli()),
 						Name:       "New Action",
@@ -404,7 +384,6 @@ func (p *Plugin) recipesView(c *ui.Context) {
 							p.editing = true
 							p.editIsNew = false
 							p.editDraft = aCopy
-							p.editAppBoost = strings.Join(aCopy.AppBoost, ", ")
 							p.editErr = ""
 							p.liveTestOut = ""
 							p.liveTestErr = ""
@@ -468,7 +447,6 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 					for _, def := range DefaultActions() {
 						if def.PresetID == d.PresetID {
 							*d = def
-							p.editAppBoost = strings.Join(def.AppBoost, ", ")
 							_ = p.db.ResetPreset(def)
 							p.reloadActions()
 							p.host.Toast(ui.Toast{Title: "Preset restored", Type: native.ToastInfo})
@@ -523,13 +501,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 		})
 
 		c.Key("ed:pinned")
-		native.Checkbox(c, &d.Pinned, "Pinned").Tooltip("Show in Spotlight and Actions")
-
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, "App boost").FontSize(12.5).FontWeight(500).TextColor(pal.Muted).Tooltip("Apps listed first, comma-separated")
-			c.Key("ed:boost")
-			native.TextBox(c, &p.editAppBoost, native.TextBoxOptions{}).FillWidth().Placeholder("Slack, Mail")
-		})
+		native.Checkbox(c, &d.Pinned, "Pinned").Tooltip("Show in Actions")
 
 		if p.editErr != "" {
 			ui.Text(c, p.editErr).FontSize(12.5).TextColor(pal.Danger)
@@ -552,13 +524,6 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 					p.editErr = "Name is required."
 					return
 				}
-				var boosts []string
-				for _, part := range strings.Split(p.editAppBoost, ",") {
-					if t := strings.TrimSpace(part); t != "" {
-						boosts = append(boosts, t)
-					}
-				}
-				d.AppBoost = boosts
 				if err := p.db.SaveAction(*d); err != nil {
 					p.editErr = err.Error()
 					return

@@ -29,7 +29,6 @@ type Request struct {
 	SystemPrompt string
 	UserText     string
 	AppName      string
-	Writable     bool
 	Today        string
 	EnableTools  bool
 	// Files lists local paths referenced by the user's selection. Only these

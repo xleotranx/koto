@@ -112,7 +112,6 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 			Icon:        "chat",
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputShow,
-			AppBoost:    []string{"Slack", "Mail", "Messages", "Discord", "Microsoft Outlook"},
 			Prompt:      "Draft a clear, warm, natural reply to the selected message (context app: {{app}}). Match the original language and tone. Output ONLY the reply text.",
 		},
 		{
@@ -124,7 +123,6 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 			Icon:        "zap",
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputReplace,
-			AppBoost:    []string{"Slack", "Mail", "Messages", "Discord"},
 			Prompt:      "Make the user's text significantly shorter and sharper while preserving every key fact, name, and intent. Keep the original language. Output ONLY the tightened text.",
 		},
 		{
@@ -164,15 +162,11 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 }
 
 // AgentSystemPrompt guides the PiG Proactive Agent on tool usage.
-func AgentSystemPrompt(appName, today string, writable bool, customInstruction string) string {
+func AgentSystemPrompt(appName, today, customInstruction string) string {
 	if appName == "" {
 		appName = "macOS"
 	}
-	writableNote := "read-only selection"
-	if writable {
-		writableNote = "editable text field (can use propose_replace)"
-	}
-	base := `You are Koto, a proactive desktop agent running inside ` + appName + ` (` + writableNote + `). Today is ` + today + `.
+	base := `You are Koto, a proactive desktop agent running inside ` + appName + `. Today is ` + today + `.
 Take the most helpful proactive action on the user's text using your tools when appropriate:
 - If the text contains an http(s) URL, call fetch_url first to read it.
 - If the text references a local file path, call read_local_file to inspect it.
@@ -180,7 +174,7 @@ Take the most helpful proactive action on the user's text using your tools when 
 - If tabular/numeric comparisons are present, call render_magic_ink(kind="table", content=JSON) with {"columns":[...],"rows":[[...]]}.
 - If flows/code architecture are present, call render_magic_ink(kind="diagram", content="<svg ...>...</svg>") or kind="widget" for an interactive calculator/tool.
 - If a meeting/event date & time is present, call propose_calendar_event so the user can add it in 1 click.
-- If the user wants the text rewritten/edited and the field is editable, call propose_replace with the final clean text.
+- If the user wants the text rewritten/edited, call propose_replace with the final clean text.
 Never write widget code in your reply: pass it to render_magic_ink, which shows it to the user. A kind="widget" follows these rules:
 ` + magicink.PersistRule + `
 Always conclude with a concise, clear summary for the user.`
@@ -189,9 +183,6 @@ Always conclude with a concise, clear summary for the user.`
 	}
 	return base
 }
-
-// askPrompt is for a question typed with nothing selected.
-const askPrompt = "No text is selected. The user's message is a question or request to you: answer it or carry it out. Do not rewrite or rephrase it. If it needs text the user has not given, ask for it."
 
 // magicInkPrompt joins a's own prompt to the format its widget needs, unless
 // the prompt still holds that format.
@@ -217,7 +208,7 @@ func magicInkPrompt(a proactive.Action) string {
 // BuildSystemPrompt expands {{app}} and {{today}} context variables.
 func BuildSystemPrompt(a proactive.Action, appName, today string) string {
 	if a.Kind == proactive.ActionAgent {
-		return AgentSystemPrompt(appName, today, false, a.Prompt)
+		return AgentSystemPrompt(appName, today, a.Prompt)
 	}
 	prompt := a.Prompt
 	if a.Kind == proactive.ActionMagicInk {

@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	panel.Run(func(win *mygo.Window, fit func(int, int)) []kernel.Factory {
-		return []kernel.Factory{proactive.New(proactive.WithPanel(win, fit), proactive.WithDesktop(panel.OpenDesktopWindow)), inspector.New, settings.New}
+	panel.Run(func(_ *mygo.Window, fit func(int, int)) []kernel.Factory {
+		return []kernel.Factory{proactive.New(proactive.WithPanel(fit), proactive.WithDesktop(panel.OpenDesktopWindow)), inspector.New, settings.New}
 	})
 }

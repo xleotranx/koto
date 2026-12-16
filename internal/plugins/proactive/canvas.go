@@ -65,11 +65,6 @@ func (p *Plugin) ask() {
 
 func (p *Plugin) quickActions() []shortcut {
 	suggestions, run, suggest := p.suggestions, p.runWorkbenchAction, p.runWorkbenchSuggestion
-	if p.spotStage != spotOff {
-		suggestions = p.spotSuggestions
-		run = func(a proactive.Action) { p.executeSpotlightAction(a, "") }
-		suggest = p.executeSpotlightSuggestion
-	}
 	var items []shortcut
 	add := func(id, label string) {
 		if act, ok := p.findAction(id); ok {
@@ -127,16 +122,9 @@ func (p *Plugin) copyCanvasText(text string) {
 
 func (p *Plugin) runView(c *ui.Context) {
 	pal := native.PaletteFor(c)
-	spot := p.spotStage != spotOff
-	key := "wb-run"
+	p.refreshWorkbenchSuggestions()
 	result := p.hasOutcome() && !p.viewSource
-	if spot {
-		key = "spot-run"
-		result = p.spotStage == spotResult
-	} else {
-		p.refreshWorkbenchSuggestions()
-	}
-	ui.Scroll(c.Key(key)).Fill().Children(func() {
+	ui.Scroll(c.Key("wb-run")).Fill().Children(func() {
 		content := ui.Column(c.Key("panel-body")).FillWidth().Padding(12, 0, 0, 0)
 		if p.fitPanel != nil {
 			// Measure the intrinsic content inside the scroll view, including the
@@ -152,13 +140,6 @@ func (p *Plugin) runView(c *ui.Context) {
 				return
 			}
 			p.sourceView(c, pal)
-			if spot {
-				p.askView(c, pal)
-				if p.expanded || strings.TrimSpace(p.spotQuery) != "" {
-					p.spotlightList(c, pal)
-				}
-				return
-			}
 			if p.expanded {
 				p.moreView(c, pal)
 			}
@@ -174,10 +155,6 @@ func (p *Plugin) runView(c *ui.Context) {
 func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 	ui.Column(c).FillWidth().Padding(0, 12, 18, 12).Gap(12).Children(func() {
 		p.renderOutput(c, pal)
-		if p.spotStage == spotResult {
-			p.selectionControls(c)
-			return
-		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if p.running {
 				iconButton(c, pal, "Stop", iconStop(), native.ButtonSecondary, p.cancelWorkbenchRun)
@@ -200,7 +177,6 @@ func (p *Plugin) hasOutcome() bool {
 }
 
 func (p *Plugin) showTab(tab workbenchTab) {
-	p.endSelection()
 	p.activeTab = tab
 	if tab == tabHistory {
 		p.reloadHistory()
@@ -220,18 +196,13 @@ func (p *Plugin) panelMenu(m *ui.Menu) {
 		p.showTab(tabHistory)
 	}
 	m.Separator()
-	if m.Item("Spotlight…").Trailing("⌘K").Chosen() {
-		p.triggerInAppSpotlight()
-	}
 	if p.bridge.SupportsNative() && m.Item("Scan Screen (OCR)…").Trailing("⇧⌘O").Chosen() {
-		p.startScreenOCR(false)
+		p.startScreenOCR()
 	}
 	if m.Item("Settings…").Chosen() {
-		p.endSelection()
 		p.host.ShowPage(kitsettings.PageID)
 	}
 	if m.Item("Plugin diagnostics").Chosen() {
-		p.endSelection()
 		for _, cmd := range kernel.Items(p.ctx, kernel.Commands) {
 			if cmd.ID == "inspector.open" {
 				kernel.Invoke(p.ctx, cmd, func(v kernel.Command) { v.Run() })
@@ -250,7 +221,7 @@ func (p *Plugin) stripView(c *ui.Context) {
 	pal := native.PaletteFor(c)
 	main := p.host.Page() == workbenchPageID && p.activeTab == tabRun
 	if c.Shortcut(ui.Cmd, ui.KeyW) || c.Shortcut(0, ui.KeyEscape) {
-		p.hideSpotlight()
+		p.host.SetHidden(true)
 	}
 	if !main && p.fitPanel != nil {
 		p.fitPanel(proactive.PanelWidth, 680)
@@ -281,17 +252,11 @@ func (p *Plugin) stripView(c *ui.Context) {
 					} else if b.Hovered() {
 						b.Background(pal.Hover)
 					}
-					b.Disabled(p.spotRunning || p.spotStage == spotOff && p.running).OnClick(func() {
+					b.Disabled(p.running).OnClick(func() {
 						if p.mode != mode {
 							p.mode = mode
 							p.expanded = false
-							if p.spotStage != spotOff {
-								p.spotStage = spotInput
-								p.spotQuery = ""
-								p.spotHighlight = 0
-							} else {
-								p.viewSource = p.hasOutcome()
-							}
+							p.viewSource = p.hasOutcome()
 						}
 					})
 					b.Children(func() { ui.Icon(c, icons[i]).Width(16).Height(16).TextColor(color) })
@@ -314,41 +279,23 @@ func (p *Plugin) stripView(c *ui.Context) {
 				p.host.SetAppearance("dark")
 			}
 		})
-		iconButton(c, pal, "Hide Koto", iconClose(), native.ButtonGhost, p.hideSpotlight)
+		iconButton(c, pal, "Hide Koto", iconClose(), native.ButtonGhost, func() { p.host.SetHidden(true) })
 	})
 }
 
 func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
-	spot := p.spotStage == spotInput
 	text, setSource := &p.inputText, p.setSource
-	label, key := "Selected text", "wb-input-area"
-	if spot {
-		text = &p.spotSel.Text
-		key = "spot-input-area"
-		if p.spotSel.AppName != "" {
-			label += " · " + p.spotSel.AppName
-		}
-		setSource = func(value string) { *text = value; p.selectionChanged() }
-	}
 	ui.Column(c).FillWidth().Padding(0, 12, 18, 12).Gap(16).Children(func() {
 		ui.Column(c).FillWidth().Padding(12, 16, 16, 16).Gap(6).Radius(15).Background(pal.Bg.Mix(pal.Text, .045)).Border(1, pal.Hairline).Children(func() {
 			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
-				if spot {
-					if p.spotApplied != "" {
-						p.undoButton(c)
-					} else if p.spotSel.Writable {
-						ui.Icon(c, iconCheck()).Width(13).Height(13).TextColor(pal.GreenBadge).Tooltip("Replaceable")
-					}
-					p.pinButton(c)
-				}
-				if !spot && p.viewSource {
+				ui.Text(c, "Selected text").FontSize(13).FontWeight(500).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
+				if p.viewSource {
 					iconButton(c, pal, "Result", iconEye(), native.ButtonGhost, func() { p.viewSource = false })
 				}
-				if !spot && p.undoSource != "" {
+				if p.undoSource != "" {
 					iconButton(c, pal, "Undo", iconUndo(), native.ButtonGhost, func() { setSource(p.undoSource) })
 				}
-				if !spot && p.mode == ghost && *text == "" {
+				if p.mode == ghost && *text == "" {
 					iconButton(c, pal, "Try example", iconBulb(), native.ButtonGhost, func() {
 						setSource("Hey team, I just wanted to check in and see if we could possibly move tomorrow’s design review to Friday afternoon. Let me know what you think!")
 					})
@@ -365,7 +312,7 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 					iconButton(c, pal, "Clear", iconClose(), native.ButtonGhost, func() { setSource("") })
 				}
 			})
-			hint := []string{"Paste or select text (" + p.hotkeyHint() + ")…", "Paste a link, JSON, token, or note…", "Paste tasks or data…"}[p.mode]
+			hint := []string{"Paste or select text…", "Paste a link, JSON, token, or note…", "Paste tasks or data…"}[p.mode]
 			// Bound measurement for large pastes. Text beyond the visible area
 			// stays available through the editor's own scrolling.
 			height := float32(190)
@@ -374,11 +321,7 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 				_, measured := c.MeasureText(max(1, width-76), ui.Span{Text: *text, Size: 17})
 				height = max(84, min(190, measured+6))
 			}
-			ui.TextAreaBase(c.Key(key), text).FillWidth().Height(height).FontSize(17).TextColor(pal.Text).Placeholder(hint).OnChange(func() {
-				if spot {
-					p.selectionChanged()
-					return
-				}
+			ui.TextAreaBase(c.Key("wb-input-area"), text).FillWidth().Height(height).FontSize(17).TextColor(pal.Text).Placeholder(hint).OnChange(func() {
 				p.undoSource = ""
 				if p.viewSource {
 					p.resetWorkbenchOutcome()
@@ -419,10 +362,6 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 			}
 			iconButton(c, pal, label, moreIcon, native.ButtonGhost, func() {
 				p.expanded = !p.expanded
-				if spot {
-					p.spotFocus = true
-					p.spotHighlight = 0
-				}
 			})
 		})
 	})
@@ -449,26 +388,10 @@ func (p *Plugin) moreView(c *ui.Context, pal native.Palette) {
 func (p *Plugin) askView(c *ui.Context, pal native.Palette) {
 	ui.Row(c).FillWidth().BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Padding(10, 14).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, iconSparkles()).Width(20).Height(20).TextColor(pal.Orange)
-		query, send := &p.instruction, p.ask
-		key, hint := "ask", "Ask Koto…"
-		spot := p.spotStage == spotInput
-		if spot {
-			query, send = &p.spotQuery, p.submitSelection
-			key, hint = "spot:query", "Ask or search…"
-		}
-		box := ui.TextInputBase(c.Key(key), query).Width(0).Grow(1).Height(32).FontSize(16).TextColor(pal.Text).Placeholder(hint).OnSubmit(send)
-		if spot {
-			if p.spotFocus {
-				box.Focus()
-				p.spotFocus = false
-			}
-			box.OnChange(func() { p.spotHighlight = 0; p.spotScroll = true })
-			box.OnShortcut(0, ui.KeyDown, func() { p.stepSelection(1) })
-			box.OnShortcut(0, ui.KeyUp, func() { p.stepSelection(-1) })
-		}
-		sendBtn := native.Button(c, "", native.ButtonPrimary).Label("Send").Tooltip("Send").Radius(17).Padding(0).Width(34).Height(34).Center().Shrink(0).Disabled(strings.TrimSpace(*query) == "" || !spot && strings.TrimSpace(p.inputText) == "")
+		ui.TextInputBase(c.Key("ask"), &p.instruction).Width(0).Grow(1).Height(32).FontSize(16).TextColor(pal.Text).Placeholder("Ask Koto…").OnSubmit(p.ask)
+		sendBtn := native.Button(c, "", native.ButtonPrimary).Label("Send").Tooltip("Send").Radius(17).Padding(0).Width(34).Height(34).Center().Shrink(0).Disabled(strings.TrimSpace(p.instruction) == "" || strings.TrimSpace(p.inputText) == "")
 		sendBtn.Children(func() { ui.Icon(c, iconSend()).Width(15).Height(15).TextColor(pal.Bg) })
-		sendBtn.OnClick(send)
+		sendBtn.OnClick(p.ask)
 	})
 }
 
@@ -479,9 +402,9 @@ func (p *Plugin) exampleView(c *ui.Context, pal native.Palette) {
 			label, id, text string
 		}{
 			{living, "Link", "local-clean-url", "https://koto.design/journal/quiet-tools?utm_source=newsletter&utm_medium=email&ref=studio&utm_campaign=launch"},
-			{living, "JSON", "local-json-format", `{"app":"Koto","mode":"proactive","surfaces":["Spotlight","Magic Ink","Ghost Edit"]}`},
+			{living, "JSON", "local-json-format", `{"app":"Koto","mode":"proactive","surfaces":["Magic Ink","Ghost Edit"]}`},
 			{living, "Event", "calendar-event", "Sync with Linh tomorrow 3pm for 45 mins on Koto launch checklist"},
-			{ink, "Checklist", "magic-checklist", "Finalize onboarding copy\nTest AX selection in Slack\nTag v0.1 release\nRecord 20s demo clip"},
+			{ink, "Checklist", "magic-checklist", "Finalize onboarding copy\nTest Koto in Slack\nTag v0.1 release\nRecord 20s demo clip"},
 			{ink, "Table", "magic-table", "Plan, Monthly, Seats\nStarter, $12, 1\nTeam, $49, 5\nScale, $199, 25"},
 		} {
 			if d.mode != p.mode {

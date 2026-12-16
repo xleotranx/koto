@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"koto/internal/contract/proactive"
-	"koto/internal/llm"
 	"koto/internal/platform"
 
 	"github.com/egoist/mygo/ui"
@@ -21,46 +20,17 @@ import (
 )
 
 type fakeBridge struct {
-	sel          platform.CapturedSelection
-	replaced     bool
-	undone       bool
-	lastResult   string
-	calendarHit  bool
-	openedPath   string
-	openedLine   int
-	spokenText   string
-	onDesktop    bool // what SetDesktopLevel set last
-	overlayShown bool
+	calendarHit bool
+	openedPath  string
+	openedLine  int
+	openErr     error
+	spokenText  string
+	onDesktop   bool // what SetDesktopLevel set last
 }
 
-func (f *fakeBridge) SupportsNative() bool { return true }
-func (f *fakeBridge) CaptureSelection(bool) platform.CapturedSelection {
-	return f.sel
-}
-func (f *fakeBridge) ReleaseTarget(uint64) {}
-func (f *fakeBridge) ReplaceText(targetID uint64, source, result string, undo bool) bool {
-	if targetID == 0 || targetID != f.sel.TargetID {
-		return false
-	}
-	if undo {
-		f.undone = true
-		f.replaced = false
-		return true
-	}
-	f.replaced = true
-	f.lastResult = result
-	return true
-}
-func (f *fakeBridge) StartMouseMonitor(func(platform.Point, bool, platform.CapturedSelection), func()) bool {
-	return true
-}
-func (f *fakeBridge) StopMouseMonitor()                 {}
-func (f *fakeBridge) SetMouseMonitorEnabled(bool)       {}
-func (f *fakeBridge) SetOverlayVisible(v bool)          { f.overlayShown = v }
+func (f *fakeBridge) SupportsNative() bool              { return true }
 func (f *fakeBridge) CursorPos() platform.Point         { return platform.Point{X: 100, Y: 100} }
 func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool) { f.onDesktop = d }
-func (f *fakeBridge) AccessibilityTrusted() bool        { return true }
-func (f *fakeBridge) RequestAccessibility()             {}
 func (f *fakeBridge) ScreenCaptureTrusted() bool        { return true }
 func (f *fakeBridge) RequestScreenCapture()             {}
 func (f *fakeBridge) ScanScreenOCR(string, string) (string, error) {
@@ -78,7 +48,7 @@ func (f *fakeBridge) CreateCalendarEvent(_ context.Context, title, startISO, end
 func (f *fakeBridge) OpenPath(path string, line int) error {
 	f.openedPath = path
 	f.openedLine = line
-	return nil
+	return f.openErr
 }
 
 func TestParseProposedActions(t *testing.T) {
@@ -105,14 +75,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	defer srv.Close()
 
 	host := &kittest.Host{}
-	fb := &fakeBridge{
-		sel: platform.CapturedSelection{
-			Text:     "rough draft sentence",
-			AppName:  "Notes",
-			Writable: true,
-			TargetID: 77,
-		},
-	}
+	fb := &fakeBridge{}
 
 	var inst *Plugin
 	h := kerneltest.New(t, host.New, kerneltest.Keep(&inst, func() *Plugin {
@@ -151,24 +114,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	}
 	mode = "stream"
 
-	// 3. Spotlight Ghost Edit Replace & Undo
-	inst.triggerGlobalSpotlight()
-	if inst.spotStage != spotInput || inst.spotSel.Text != "rough draft sentence" {
-		t.Fatalf("unexpected spotlight capture state: stage=%v sel=%+v", inst.spotStage, inst.spotSel)
-	}
-	inst.executeSpotlightAction(act, "")
-	h.Flush()
-	if inst.spotOutput != "Polished sentence." {
-		t.Fatalf("spotlight output = %q, err=%q", inst.spotOutput, inst.spotErr)
-	}
-	if !inst.applySpotlightReplace(false) || !fb.replaced || fb.lastResult != "Polished sentence." {
-		t.Fatalf("expected replace to succeed: replaced=%v last=%q", fb.replaced, fb.lastResult)
-	}
-	if !inst.applySpotlightReplace(true) || !fb.undone {
-		t.Fatalf("expected undo replace to succeed: undone=%v", fb.undone)
-	}
-
-	// 4. PiG Proactive Agent multi-step tool loop
+	// 3. PiG Proactive Agent multi-step tool loop
 	var agentTurn atomic.Int32
 	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -217,31 +163,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	}
 	_ = inst.setBaseURL.Set(srv.URL)
 
-	// 5. 0ms Local JSON Suggestion
-	inst.openSpotlightWithSelection(proactive.SelectionContext{
-		Text:     `{"b":2,"a":1}`,
-		Writable: true,
-		TargetID: 77,
-	}, platform.Point{X: 10, Y: 10})
-	if len(inst.spotSuggestions) == 0 || inst.spotSuggestions[0].ActionID != "local-json-format" {
-		t.Fatalf("expected local-json-format suggestion, got %+v", inst.spotSuggestions)
-	}
-	inst.spotErr = "old error"
-	inst.spotHasCal = true
-	inst.spotHistory = []llm.Message{{Role: "user", Content: "stale"}}
-	inst.spotApplied = "still in the app"
-	inst.executeSpotlightSuggestion(inst.spotSuggestions[0])
-	if !strings.Contains(inst.spotOutput, "\n  \"a\": 1") {
-		t.Fatalf("expected formatted JSON, got %q", inst.spotOutput)
-	}
-	if inst.spotErr != "" || inst.spotHasCal || inst.spotHistory != nil {
-		t.Fatalf("local suggestion kept stale outcome: err=%q hasCal=%v history=%v", inst.spotErr, inst.spotHasCal, inst.spotHistory)
-	}
-	if inst.spotApplied != "still in the app" {
-		t.Fatal("a new result must not forget what Undo takes back")
-	}
-
-	// 5. Smoke-render all views (empty demos + active suggestions + recipes + history + settings)
+	// 4. Smoke-render all views (empty demos + active suggestions + recipes + history + settings)
 	for _, tc := range []struct {
 		name string
 		view func(*ui.Context)
@@ -249,16 +171,13 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	}{
 		{"strip", inst.stripView, 900, 44},
 		{"run-active", inst.workbenchView, 1000, 700},
-		{"spotlight", inst.runView, 600, 341},
-		{"trigger", inst.triggerView, 220, triggerHeight},
 		{"provider", inst.settingsProviderView, 680, 500},
-		{"capture", inst.settingsCaptureView, 680, 500},
+		{"general", inst.settingsGeneralView, 680, 500},
 	} {
 		tt := ui.NewTester(tc.view, tc.w, tc.h)
 		tt.Frame()
 	}
 
-	inst.endSelection()
 	inst.inputText = ""
 	inst.outputText = ""
 	ttEmpty := ui.NewTester(inst.workbenchView, 1000, 700)
