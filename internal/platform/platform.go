@@ -1,0 +1,50 @@
+// Package platform isolates native OS capabilities (selection capture, safe
+// in-place text replacement, global mouse selection events, OCR, speech, and
+// OS actions) behind a testable interface with non-darwin/no-cgo stubs.
+package platform
+
+// Point represents a screen coordinate in display points (top-left origin).
+type Point struct {
+	X int
+	Y int
+}
+
+// CapturedSelection holds text and source metadata from the active application.
+type CapturedSelection struct {
+	Text     string
+	AppName  string
+	BundleID string
+	Writable bool
+	TargetID uint64
+}
+
+// Bridge abstracts native OS interactions so tests can use a fake implementation.
+type Bridge interface {
+	SupportsNative() bool
+	CaptureSelection(allowClipboardFallback bool) CapturedSelection
+	ReleaseTarget(targetID uint64)
+	ReplaceText(targetID uint64, source, result string, undo bool) bool
+
+	StartMouseMonitor(onSelect func(pt Point, sel CapturedSelection), onClickOutside func()) bool
+	StopMouseMonitor()
+	SetMouseMonitorEnabled(enabled bool)
+	SetOverlayVisible(visible bool)
+	CursorPos() Point
+
+	AccessibilityTrusted() bool
+	RequestAccessibility()
+	ScreenCaptureTrusted() bool
+	RequestScreenCapture()
+
+	ScanScreenOCR(localeA, localeB string) (string, error)
+	Speak(text, locale string) bool
+	StopSpeaking()
+
+	CreateCalendarEvent(title, startISO, endISO, notes string) error
+	OpenPath(path string, line int) error
+}
+
+// Default returns the native OS bridge on macOS CGo builds, or a no-op stub.
+func Default() Bridge {
+	return newBridge()
+}

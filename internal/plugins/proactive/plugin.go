@@ -1,0 +1,1051 @@
+// Package proactive implements Koto's main plugin: proactive text detection,
+// AI action triage, Ghost Edit with word diff and safe in-place Replace/Undo,
+// Living OS actions, Magic Ink interactive WebView widgets, floating Spotlight, and Canvas UI.
+package proactive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"koto/internal/agent"
+	"koto/internal/contract/proactive"
+	"koto/internal/detect"
+	"koto/internal/llm"
+	"koto/internal/magicink"
+	"koto/internal/platform"
+	"koto/internal/store"
+
+	"github.com/xleotranx/wada-kit/contract/settings"
+	"github.com/xleotranx/wada-kit/contract/shell"
+	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+const (
+	workbenchPageID = "proactive.workbench"
+	secretsService  = "koto"
+	secretsKeyName  = "api_key"
+)
+
+type workbenchTab int
+
+const (
+	tabRun workbenchTab = iota
+	tabRecipes
+	tabHistory
+)
+
+type spotlightStage int
+
+const (
+	spotOff spotlightStage = iota
+	spotInput
+	spotResult
+)
+
+type providerPreset struct {
+	ID      string
+	Label   string
+	BaseURL string
+	Model   string
+}
+
+var providerPresets = []providerPreset{
+	{ID: "opencode-go", Label: "OpenCode Go", BaseURL: llm.DefaultBaseURL, Model: llm.DefaultModel},
+	{ID: "openai", Label: "OpenAI", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o-mini"},
+	{ID: "openrouter", Label: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1", Model: "deepseek/deepseek-chat"},
+	{ID: "ollama", Label: "Ollama (Local)", BaseURL: "http://localhost:11434/v1", Model: "qwen2.5:7b"},
+	{ID: "custom", Label: "Custom OpenAI-Compatible", BaseURL: "", Model: ""},
+}
+
+var hotkeyOptions = []struct {
+	ID    string
+	Label string
+	Acc   string
+}{
+	{ID: "alt-t", Label: "Option + T", Acc: "alt+t"},
+	{ID: "alt-q", Label: "Option + Q", Acc: "alt+q"},
+	{ID: "cmd-shift-t", Label: "Cmd + Shift + T", Acc: "cmd+shift+t"},
+	{ID: "cmd-alt-t", Label: "Cmd + Option + T", Acc: "cmd+alt+t"},
+}
+
+// Option customizes Plugin construction (used in tests).
+type Option func(*Plugin)
+
+// WithBridge injects a custom platform.Bridge (e.g. a test fake).
+func WithBridge(b platform.Bridge) Option {
+	return func(p *Plugin) { p.bridge = b }
+}
+
+// WithHeadless disables native tray/floating windows even if mygo.App.IsReady().
+func WithHeadless() Option {
+	return func(p *Plugin) { p.headless = true }
+}
+
+// WithLLMClient injects a custom llm.Client (e.g. pointing at httptest.Server).
+func WithLLMClient(c *llm.Client) Option {
+	return func(p *Plugin) { p.llmClient = c }
+}
+
+// WithAgentRunner injects a custom PiG agent.Runner.
+func WithAgentRunner(r *agent.Runner) Option {
+	return func(p *Plugin) { p.agentRunner = r }
+}
+
+// Plugin is Koto's locked main plugin.
+type Plugin struct {
+	ctx         *kernel.Context
+	host        shell.Host
+	bridge      platform.Bridge
+	llmClient   *llm.Client
+	agentRunner *agent.Runner
+	headless    bool
+
+	db *store.Store
+
+	// Persistent settings
+	setPreset   *kernel.Setting[string]
+	setBaseURL  *kernel.Setting[string]
+	setModel    *kernel.Setting[string]
+	setTrigger  *kernel.Setting[bool]
+	setHotkey   *kernel.Setting[string]
+	setQuickAct *kernel.Setting[string]
+
+	// Secrets & provider UI state
+	apiKey          string
+	envKeyPresent   bool
+	testingConn     bool
+	testOK          bool
+	hasTestResult   bool
+	testMsg         string
+	testTask        kernel.Task
+	customBaseDraft string
+	customModel     string
+
+	// Catalog & history
+	actions       []proactive.Action
+	history       []store.HistoryEntry
+	histQuery     string
+	histFilter    string
+	histStarred   bool
+	histListState ui.ListState
+
+	// Canvas Run & AI Triage state
+	activeTab      workbenchTab
+	runScope       *kernel.Scope
+	runTask        kernel.Task
+	runGen         uint64
+	selectedAction string
+	activeTitle    string
+	activeKind     proactive.ActionKind
+	inputText      string
+	lastInputHash  string
+	suggestions    []proactive.Suggestion
+	triaging       bool
+	triageErr      string
+	proposed       []proactive.ProposedAction
+	triageTask     kernel.Task
+	running        bool
+	outputText     string
+	outputErr      string
+	elapsedMs      int
+	showDiff       bool
+	diffSpans      []detect.DiffSpan
+	followupDraft  string
+	conversation   []llm.Message
+	calendarDraft  proactive.CalendarDraft
+	hasCalendar    bool
+	calendarSaved  bool
+	calendarErr    string
+	wbWebView      shell.WebView
+	wbWebViewHTML  string
+	wbMarkdownOpts markdown.Options
+	agentSteps     []agent.ToolStep
+
+	// Recipes editor state
+	recipeSearch  string
+	recipeCat     string
+	editing       bool
+	editIsNew     bool
+	editDraft     proactive.Action
+	editAppBoost  string
+	editErr       string
+	liveTestInput string
+	liveTestOut   string
+	liveTestErr   string
+	liveTestRun   bool
+	liveTestTask  kernel.Task
+
+	// Global / floating Spotlight & Trigger state
+	spotWin         *mygo.Window
+	trigWin         *mygo.Window
+	tray            *mygo.Tray
+	spotWebView     *mygo.WebView
+	spotStage       spotlightStage
+	spotSel         proactive.SelectionContext
+	spotQuery       string
+	spotHighlight   int
+	spotActionID    string
+	spotAdHocPrompt string
+	spotKind        proactive.ActionKind
+	spotRunning     bool
+	spotOutput      string
+	spotErr         string
+	spotElapsedMs   int
+	spotPinned      bool
+	spotShowDiff    bool
+	spotDiffSpans   []detect.DiffSpan
+	spotReplaced    bool
+	spotEditFailed  bool
+	spotFollowup    string
+	spotHistory     []llm.Message
+	spotCalDraft    proactive.CalendarDraft
+	spotHasCal      bool
+	spotCalSaved    bool
+	spotCalErr      string
+	spotSuggestions []proactive.Suggestion
+	spotGen         uint64
+	spotScope       *kernel.Scope
+	spotTask        kernel.Task
+	spotAnchor      platform.Point
+	spotClipPreview string
+	spotWebHTML     string
+	spotMarkdown    markdown.Options
+	spotSteps       []agent.ToolStep
+
+	trigSel    proactive.SelectionContext
+	trigAnchor platform.Point
+
+	ocrTask kernel.Task
+}
+
+// New returns the kernel factory for Koto's proactive plugin.
+func New(opts ...Option) kernel.Factory {
+	return func() kernel.Plugin {
+		p := &Plugin{}
+		for _, o := range opts {
+			o(p)
+		}
+		return p
+	}
+}
+
+func (*Plugin) Manifest() kernel.Manifest {
+	return kernel.Manifest{
+		ID:          "proactive",
+		Title:       "Koto",
+		Locked:      true,
+		Description: "Proactive AI actions: Ghost Edit, Living OS Actions, and Magic Ink.",
+		Requires:    []kernel.Named{shell.HostKey},
+	}
+}
+
+func (p *Plugin) Setup(c *kernel.Context) error {
+	p.ctx = c
+	p.host = kernel.Require(c, shell.HostKey)
+	if p.bridge == nil {
+		p.bridge = platform.Default()
+	}
+	if p.llmClient == nil {
+		p.llmClient = llm.NewClient()
+	}
+	if p.agentRunner == nil {
+		p.agentRunner = agent.NewRunner()
+	}
+	p.histListState.KeepOffset = true
+	p.histFilter = "All"
+	p.recipeCat = "All"
+
+	dbPath := ":memory:"
+	if dir := p.host.DataDir(); dir != "" {
+		dbPath = filepath.Join(dir, "koto.db")
+	}
+	db, err := store.Open(dbPath)
+	if err != nil {
+		return fmt.Errorf("proactive store: %w", err)
+	}
+	p.db = db
+	c.OnDispose(func() {
+		p.cleanupRuntime()
+		_ = db.Close()
+	})
+	if err := p.db.SeedPresets(DefaultActions()); err != nil {
+		return fmt.Errorf("proactive seed: %w", err)
+	}
+
+	p.setPreset = kernel.NewSetting(c, "provider-preset", "opencode-go")
+	p.setBaseURL = kernel.NewSetting(c, "base-url", llm.DefaultBaseURL)
+	p.setModel = kernel.NewSetting(c, "model", llm.DefaultModel)
+	p.setTrigger = kernel.NewSetting(c, "floating-trigger", true)
+	p.setHotkey = kernel.NewSetting(c, "hotkey", "alt-t")
+	p.setQuickAct = kernel.NewSetting(c, "quick-action", "magic-checklist")
+
+	p.customBaseDraft = p.setBaseURL.Get()
+	p.customModel = p.setModel.Get()
+	p.envKeyPresent = strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")) != ""
+
+	p.reloadActions()
+	if p.selectedAction == "" && len(p.actions) > 0 {
+		p.selectedAction = p.actions[0].ID
+	}
+	p.reloadHistory()
+
+	kernel.Contribute(c, shell.Pages, workbenchPageID, 0, shell.Page{
+		Title:  func() string { return p.workbenchTitle() },
+		Render: p.workbenchView,
+	})
+	kernel.Contribute(c, shell.Strip, "proactive.strip", 0, shell.View{
+		Grow:   true,
+		Render: p.stripView,
+	})
+	kernel.Contribute(c, settings.Sections, "proactive.provider", 10, settings.Section{
+		Title:       "AI Provider",
+		Description: "OpenCode Go (deepseek-v4.1-flash by default) or any OpenAI-compatible endpoint.",
+		Render:      p.settingsProviderView,
+	})
+	kernel.Contribute(c, settings.Sections, "proactive.capture", 20, settings.Section{
+		Title:       "Capture & Shortcuts",
+		Description: "Global Spotlight hotkey, floating selection trigger, OCR, and macOS permissions.",
+		Render:      p.settingsCaptureView,
+	})
+
+	p.registerCommands(c)
+
+	if !p.headless && mygo.App.IsReady() {
+		c.Post(func() {
+			p.loadSecretKeyAsync()
+			p.initNativeSurfaces()
+		})
+	}
+	return nil
+}
+
+func (p *Plugin) registerCommands(c *kernel.Context) {
+	hk := p.currentHotkeyAcc()
+	kernel.Contribute(c, kernel.Commands, "proactive.spotlight.global", 0, kernel.Command{
+		Title:  "Open Spotlight",
+		Menu:   "Actions",
+		Global: hk,
+		Run:    p.triggerGlobalSpotlight,
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.spotlight.inapp", 1, kernel.Command{
+		Title: "Spotlight…",
+		Menu:  "Actions",
+		Keys:  []string{"cmd+k"},
+		Run:   p.triggerInAppSpotlight,
+	})
+	if p.bridge.SupportsNative() {
+		kernel.Contribute(c, kernel.Commands, "proactive.ocr", 2, kernel.Command{
+			Title:  "Scan Screen (OCR)…",
+			Menu:   "Actions",
+			Keys:   []string{"cmd+shift+o"},
+			Global: "cmd+shift+o",
+			Run:    func() { p.startScreenOCR(false) },
+		})
+	}
+	kernel.Contribute(c, kernel.Commands, "proactive.run", 3, kernel.Command{
+		Title: "Run Action",
+		Menu:  "Actions",
+		Keys:  []string{"cmd+enter"},
+		Run:   p.runWorkbenchCurrent,
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.propose", 4, kernel.Command{
+		Title: "Propose Smart Actions (AI)",
+		Menu:  "Actions",
+		Keys:  []string{"cmd+shift+p"},
+		Run:   p.proposeSmartActions,
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.diff", 5, kernel.Command{
+		Title: "Toggle Word Diff",
+		Menu:  "Actions",
+		Keys:  []string{"cmd+d"},
+		Run: func() {
+			if p.spotStage == spotResult {
+				p.spotShowDiff = !p.spotShowDiff
+			} else {
+				p.showDiff = !p.showDiff
+			}
+		},
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.speak", 6, kernel.Command{
+		Title: "Speak Output",
+		Menu:  "Actions",
+		Keys:  []string{"cmd+s"},
+		Run:   p.speakActive,
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.tab.run", 10, kernel.Command{
+		Title: "Proactive Canvas",
+		Menu:  "View",
+		Keys:  []string{"cmd+1"},
+		Run: func() {
+			p.activeTab = tabRun
+			p.host.ShowPage(workbenchPageID)
+		},
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.tab.recipes", 11, kernel.Command{
+		Title: "Action Recipes",
+		Menu:  "View",
+		Keys:  []string{"cmd+2"},
+		Run: func() {
+			p.activeTab = tabRecipes
+			p.host.ShowPage(workbenchPageID)
+		},
+	})
+	kernel.Contribute(c, kernel.Commands, "proactive.tab.history", 12, kernel.Command{
+		Title: "History",
+		Menu:  "View",
+		Keys:  []string{"cmd+3"},
+		Run: func() {
+			p.activeTab = tabHistory
+			p.reloadHistory()
+			p.host.ShowPage(workbenchPageID)
+		},
+	})
+}
+
+func (p *Plugin) currentHotkeyAcc() string {
+	id := p.setHotkey.Get()
+	for _, opt := range hotkeyOptions {
+		if opt.ID == id {
+			return opt.Acc
+		}
+	}
+	return hotkeyOptions[0].Acc
+}
+
+func (p *Plugin) cleanupRuntime() {
+	p.bridge.StopMouseMonitor()
+	p.bridge.ReleaseTarget(p.spotSel.TargetID)
+	p.bridge.ReleaseTarget(p.trigSel.TargetID)
+	p.bridge.StopSpeaking()
+	if p.wbWebView != nil {
+		p.wbWebView.Close()
+		p.wbWebView = nil
+	}
+	if p.spotWebView != nil {
+		p.spotWebView.Destroy()
+		p.spotWebView = nil
+	}
+	if p.spotWin != nil {
+		p.spotWin.Destroy()
+		p.spotWin = nil
+	}
+	if p.trigWin != nil {
+		p.trigWin.Destroy()
+		p.trigWin = nil
+	}
+	if p.tray != nil {
+		p.tray.Destroy()
+		p.tray = nil
+	}
+}
+
+func (p *Plugin) loadSecretKeyAsync() {
+	if p.headless || !mygo.App.IsReady() {
+		return
+	}
+	kernel.Go(p.ctx, &p.testTask, func(context.Context) (string, error) {
+		raw, err := mygo.Secrets.Service(secretsService).Get(secretsKeyName)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}, func(key string, err error) {
+		if err == nil && key != "" && p.apiKey == "" {
+			p.apiKey = key
+		}
+	})
+}
+
+func (p *Plugin) saveSecretKey(key string) error {
+	p.apiKey = strings.TrimSpace(key)
+	if p.headless || !mygo.App.IsReady() {
+		return nil
+	}
+	svc := mygo.Secrets.Service(secretsService)
+	if p.apiKey == "" {
+		err := svc.Delete(secretsKeyName)
+		if errors.Is(err, mygo.ErrSecretNotFound) {
+			return nil
+		}
+		return err
+	}
+	return svc.Set(secretsKeyName, []byte(p.apiKey))
+}
+
+func (p *Plugin) effectiveAPIKey() string {
+	if strings.TrimSpace(p.apiKey) != "" {
+		return strings.TrimSpace(p.apiKey)
+	}
+	return strings.TrimSpace(os.Getenv("OPENCODE_API_KEY"))
+}
+
+func (p *Plugin) reloadActions() {
+	list, err := p.db.ListActions()
+	if err == nil {
+		p.actions = list
+	}
+}
+
+func (p *Plugin) reloadHistory() {
+	list, err := p.db.SearchHistory(p.histQuery, p.histFilter, p.histStarred, 200)
+	if err == nil {
+		p.history = list
+	}
+}
+
+func (p *Plugin) findAction(id string) (proactive.Action, bool) {
+	for _, a := range p.actions {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return proactive.Action{}, false
+}
+
+func (p *Plugin) computeSuggestions(sel proactive.SelectionContext) []proactive.Suggestion {
+	sugs := detect.Suggest(sel)
+	for _, entry := range kernel.Items(p.ctx, proactive.Detectors) {
+		var extra []proactive.Suggestion
+		kernel.Invoke(p.ctx, entry, func(d proactive.Detector) {
+			if d.Detect != nil {
+				extra = d.Detect(sel)
+			}
+		})
+		sugs = append(sugs, extra...)
+	}
+	sort.SliceStable(sugs, func(i, j int) bool {
+		return sugs[i].Score > sugs[j].Score
+	})
+	if len(sugs) > 6 {
+		sugs = sugs[:6]
+	}
+	return sugs
+}
+
+func (p *Plugin) refreshWorkbenchSuggestions() {
+	if p.inputText == p.lastInputHash {
+		return
+	}
+	p.lastInputHash = p.inputText
+	p.proposed = nil
+	p.triageErr = ""
+	sel := proactive.SelectionContext{
+		Text:   p.inputText,
+		Source: "canvas",
+	}
+	p.suggestions = p.computeSuggestions(sel)
+}
+
+func (p *Plugin) workbenchTitle() string {
+	switch p.activeTab {
+	case tabRecipes:
+		return "Recipes"
+	case tabHistory:
+		return "History"
+	case tabRun:
+		return "Actions"
+	default:
+		return "Actions"
+	}
+}
+
+func (p *Plugin) runWorkbenchCurrent() {
+	if act, ok := p.findAction(p.selectedAction); ok {
+		p.runWorkbenchAction(act, "")
+	}
+}
+
+func (p *Plugin) proposeSmartActions() {
+	text := strings.TrimSpace(p.inputText)
+	if text == "" {
+		return
+	}
+	p.triaging = true
+	p.triageErr = ""
+	p.proposed = nil
+
+	msgs := BuildTriagePrompt(proactive.SelectionContext{Text: text, AppName: "macOS"})
+	baseURL := p.setBaseURL.Get()
+	model := p.setModel.Get()
+	apiKey := p.effectiveAPIKey()
+	client := p.llmClient
+
+	kernel.Go(p.ctx, &p.triageTask, func(ctx context.Context) (string, error) {
+		out, _, err := client.Stream(ctx, llm.Request{
+			BaseURL:  baseURL,
+			APIKey:   apiKey,
+			Model:    model,
+			Messages: msgs,
+		}, nil)
+		return out, err
+	}, func(raw string, err error) {
+		p.triaging = false
+		if err != nil {
+			p.triageErr = friendlyLLMError(err)
+			return
+		}
+		list, ok := ParseProposedActions(raw)
+		if !ok {
+			p.triageErr = "Could not parse smart action proposals. Try again."
+			return
+		}
+		p.proposed = list
+	})
+}
+
+func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
+	act := proactive.Action{
+		ID:         "proposed-" + strings.ToLower(strings.ReplaceAll(pa.Title, " ", "-")),
+		PresetID:   "magic-widget",
+		Name:       pa.Title,
+		Kind:       pa.Kind,
+		OutputMode: pa.OutputMode,
+		Prompt:     pa.Prompt,
+	}
+	if pa.Kind == proactive.ActionOS {
+		act.PresetID = "calendar-event"
+	}
+	p.runWorkbenchAction(act, "")
+}
+
+func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
+	if s.Kind == proactive.ActionOS && s.FilePath != "" {
+		if err := p.bridge.OpenPath(s.FilePath, s.FileLine); err != nil {
+			p.host.Toast(ui.Toast{Title: "Couldn't open path", Description: err.Error(), Type: native.ToastError})
+		}
+		return
+	}
+	if s.Kind == proactive.ActionLocal && s.RunLocal != nil {
+		p.cancelWorkbenchRun()
+		p.selectedAction = s.ActionID
+		p.activeTitle = s.Title
+		p.activeKind = proactive.ActionLocal
+		res, err := s.RunLocal(context.Background(), proactive.SelectionContext{Text: p.inputText, Source: "canvas"})
+		if err != nil {
+			p.outputErr = err.Error()
+			return
+		}
+		p.outputErr = ""
+		p.outputText = res
+		p.elapsedMs = 0
+		p.diffSpans = detect.WordDiff(p.inputText, res)
+		p.hasCalendar = false
+		p.wbWebViewHTML = ""
+		p.recordHistory(proactive.Action{ID: s.ActionID, Name: s.Title, Kind: proactive.ActionLocal}, "Canvas", p.inputText, res, "local", 0)
+		return
+	}
+	if act, ok := p.findAction(s.ActionID); ok {
+		p.runWorkbenchAction(act, "")
+	}
+}
+
+func (p *Plugin) cancelWorkbenchRun() {
+	if p.runScope != nil {
+		p.runScope.Dispose()
+		p.runScope = nil
+	}
+	p.runTask.Cancel()
+	p.runGen++
+	p.running = false
+}
+
+func (p *Plugin) runWorkbenchAction(act proactive.Action, adHocPrompt string) {
+	text := strings.TrimSpace(p.inputText)
+	if text == "" {
+		p.outputErr = "Enter, paste, or select a live demo above."
+		return
+	}
+	p.cancelWorkbenchRun()
+	p.runScope = p.ctx.NewScope()
+	scope := p.runScope
+	p.runGen++
+	gen := p.runGen
+
+	if adHocPrompt != "" {
+		act.Name = "Custom Action"
+		act.Prompt = adHocPrompt
+		act.Kind = proactive.ActionAI
+	}
+
+	p.selectedAction = act.ID
+	p.activeTitle = act.Name
+	p.activeKind = act.Kind
+	p.running = true
+	p.outputText = ""
+	p.outputErr = ""
+	p.elapsedMs = 0
+	p.showDiff = false
+	p.diffSpans = nil
+	p.hasCalendar = false
+	p.calendarSaved = false
+	p.calendarErr = ""
+	p.wbWebViewHTML = ""
+	p.agentSteps = nil
+
+	if act.Kind == proactive.ActionAgent {
+		p.runWorkbenchAgent(scope, gen, act, text)
+		return
+	}
+
+	sysPrompt := BuildSystemPrompt(act, "Koto", time.Now().Format("2006-01-02"))
+	msgs := BuildMessages(sysPrompt, text, nil)
+	p.conversation = msgs
+
+	model := act.ModelOverride
+	if strings.TrimSpace(model) == "" {
+		model = p.setModel.Get()
+	}
+	baseURL := p.setBaseURL.Get()
+	apiKey := p.effectiveAPIKey()
+	client := p.llmClient
+
+	kernel.Go(scope, &p.runTask, func(ctx context.Context) (llmResult, error) {
+		var acc strings.Builder
+		full, ms, err := client.Stream(ctx, llm.Request{
+			BaseURL:  baseURL,
+			APIKey:   apiKey,
+			Model:    model,
+			Messages: msgs,
+		}, func(delta string) {
+			acc.WriteString(delta)
+			snap := acc.String()
+			scope.Post(func() {
+				if p.runGen == gen {
+					p.outputText = snap
+				}
+			})
+		})
+		return llmResult{Text: full, ElapsedMs: ms}, err
+	}, func(res llmResult, err error) {
+		p.running = false
+		if err != nil {
+			p.outputErr = friendlyLLMError(err)
+			return
+		}
+		p.outputText = res.Text
+		p.elapsedMs = res.ElapsedMs
+		p.conversation = append(p.conversation, llm.Message{Role: "assistant", Content: res.Text})
+		p.diffSpans = detect.WordDiff(text, res.Text)
+		if act.Kind == proactive.ActionOS && act.PresetID == "calendar-event" {
+			if draft, ok := ParseCalendarDraft(res.Text); ok {
+				p.calendarDraft = draft
+				p.hasCalendar = true
+			}
+		}
+		if act.Kind == proactive.ActionMagicInk {
+			p.renderWorkbenchMagicInk(act.PresetID, res.Text)
+		}
+		_ = p.db.RecordUsage(act.ID)
+		p.reloadActions()
+		p.recordHistory(act, "Koto", text, res.Text, model, res.ElapsedMs)
+	})
+}
+
+func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, gen uint64, act proactive.Action, text string) {
+	model := act.ModelOverride
+	if strings.TrimSpace(model) == "" {
+		model = p.setModel.Get()
+	}
+	baseURL := p.setBaseURL.Get()
+	apiKey := p.effectiveAPIKey()
+	providerID := p.setPreset.Get()
+	runner := p.agentRunner
+	sysPrompt := AgentSystemPrompt("Koto", time.Now().Format("2006-01-02"), false, act.Prompt)
+
+	kernel.Go(scope, &p.runTask, func(ctx context.Context) (agent.Outcome, error) {
+		return runner.Run(ctx, agent.Request{
+			BaseURL:      baseURL,
+			APIKey:       apiKey,
+			ProviderID:   providerID,
+			Model:        model,
+			SystemPrompt: sysPrompt,
+			UserText:     text,
+			AppName:      "Koto",
+			Writable:     false,
+			Today:        time.Now().Format("2006-01-02"),
+			EnableTools:  true,
+		}, agent.Callbacks{
+			OnDelta: func(full string) {
+				scope.Post(func() {
+					if p.runGen == gen {
+						p.outputText = full
+					}
+				})
+			},
+			OnSteps: func(steps []agent.ToolStep) {
+				scope.Post(func() {
+					if p.runGen == gen {
+						p.agentSteps = steps
+					}
+				})
+			},
+		})
+	}, func(out agent.Outcome, err error) {
+		p.running = false
+		if err != nil {
+			p.outputErr = friendlyLLMError(err)
+			return
+		}
+		p.agentSteps = out.Steps
+		p.outputText = out.Text
+		p.elapsedMs = out.ElapsedMs
+		if out.Replacement != "" {
+			p.outputText = out.Replacement
+			p.diffSpans = detect.WordDiff(text, out.Replacement)
+		} else {
+			p.diffSpans = detect.WordDiff(text, out.Text)
+		}
+		if out.Calendar != nil {
+			p.calendarDraft = *out.Calendar
+			p.hasCalendar = true
+		}
+		if out.MagicInkRaw != "" {
+			p.activeKind = proactive.ActionMagicInk
+			p.renderWorkbenchMagicInk(out.MagicInkKind, out.MagicInkRaw)
+		}
+		_ = p.db.RecordUsage(act.ID)
+		p.reloadActions()
+		p.recordHistory(act, "Koto", text, p.outputText, model, out.ElapsedMs)
+	})
+}
+
+func (p *Plugin) runWorkbenchFollowup(instruction string) {
+	q := strings.TrimSpace(instruction)
+	if q == "" || len(p.conversation) == 0 {
+		return
+	}
+	p.cancelWorkbenchRun()
+	p.runScope = p.ctx.NewScope()
+	scope := p.runScope
+	p.runGen++
+	gen := p.runGen
+
+	p.followupDraft = ""
+	p.running = true
+	p.outputErr = ""
+	p.conversation = append(p.conversation, llm.Message{Role: "user", Content: q})
+	msgs := append([]llm.Message(nil), p.conversation...)
+
+	act, _ := p.findAction(p.selectedAction)
+	kind := p.activeKind
+	if kind == "" {
+		kind = act.Kind
+	}
+	model := act.ModelOverride
+	if strings.TrimSpace(model) == "" {
+		model = p.setModel.Get()
+	}
+	baseURL := p.setBaseURL.Get()
+	apiKey := p.effectiveAPIKey()
+	client := p.llmClient
+	origInput := p.inputText
+
+	kernel.Go(scope, &p.runTask, func(ctx context.Context) (llmResult, error) {
+		var acc strings.Builder
+		full, ms, err := client.Stream(ctx, llm.Request{
+			BaseURL:  baseURL,
+			APIKey:   apiKey,
+			Model:    model,
+			Messages: msgs,
+		}, func(delta string) {
+			acc.WriteString(delta)
+			snap := acc.String()
+			scope.Post(func() {
+				if p.runGen == gen {
+					p.outputText = snap
+				}
+			})
+		})
+		return llmResult{Text: full, ElapsedMs: ms}, err
+	}, func(res llmResult, err error) {
+		p.running = false
+		if err != nil {
+			p.outputErr = friendlyLLMError(err)
+			return
+		}
+		p.outputText = res.Text
+		p.elapsedMs = res.ElapsedMs
+		p.conversation = append(p.conversation, llm.Message{Role: "assistant", Content: res.Text})
+		p.diffSpans = detect.WordDiff(origInput, res.Text)
+		if kind == proactive.ActionMagicInk {
+			presetID := act.PresetID
+			if presetID == "" {
+				presetID = "magic-widget"
+			}
+			p.renderWorkbenchMagicInk(presetID, res.Text)
+		}
+	})
+}
+
+func (p *Plugin) renderWorkbenchMagicInk(presetID, raw string) {
+	dark := p.isDark()
+	htmlDoc := magicink.RenderWidget(presetID, raw, dark)
+	p.wbWebViewHTML = htmlDoc
+	if p.wbWebView == nil {
+		wv, err := p.host.NewWebView()
+		if err != nil {
+			return
+		}
+		p.wbWebView = wv
+	}
+	path, err := p.writeMagicInkFile("workbench.html", htmlDoc)
+	if err == nil {
+		_ = p.wbWebView.LoadFile(path)
+	}
+}
+
+func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
+	dir := p.host.DataDir()
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	sub := filepath.Join(dir, "magicink")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(sub, name)
+	return path, os.WriteFile(path, []byte(htmlDoc), 0o600)
+}
+
+func (p *Plugin) confirmWorkbenchCalendar() {
+	if !p.hasCalendar {
+		return
+	}
+	d := p.calendarDraft
+	bridge := p.bridge
+	kernel.Go(p.ctx, &p.runTask, func(context.Context) (struct{}, error) {
+		return struct{}{}, bridge.CreateCalendarEvent(d.Title, d.StartISO, d.EndISO, d.Notes)
+	}, func(_ struct{}, err error) {
+		if err != nil {
+			p.calendarErr = err.Error()
+			return
+		}
+		p.calendarSaved = true
+		p.calendarErr = ""
+		p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
+	})
+}
+
+func (p *Plugin) recordHistory(act proactive.Action, appName, input, output, model string, ms int) {
+	_ = p.db.AddHistory(store.HistoryEntry{
+		ActionID:   act.ID,
+		ActionName: act.Name,
+		Kind:       act.Kind,
+		SourceApp:  appName,
+		InputText:  input,
+		OutputText: output,
+		Model:      model,
+		ElapsedMs:  ms,
+	})
+	p.reloadHistory()
+}
+
+func (p *Plugin) testProviderConnection() {
+	p.testingConn = true
+	p.hasTestResult = false
+	p.testMsg = ""
+	baseURL := p.setBaseURL.Get()
+	model := p.setModel.Get()
+	apiKey := p.effectiveAPIKey()
+	client := p.llmClient
+	kernel.Go(p.ctx, &p.testTask, func(ctx context.Context) (int, error) {
+		return client.TestConnection(ctx, baseURL, apiKey, model)
+	}, func(ms int, err error) {
+		p.testingConn = false
+		p.hasTestResult = true
+		if err != nil {
+			p.testOK = false
+			p.testMsg = friendlyLLMError(err)
+			return
+		}
+		p.testOK = true
+		p.testMsg = fmt.Sprintf("Connected to %s (%d ms)", model, ms)
+	})
+}
+
+func (p *Plugin) startScreenOCR(openSpotlight bool) {
+	if !p.bridge.SupportsNative() {
+		p.host.Toast(ui.Toast{Title: "Screen OCR is only available on macOS", Type: native.ToastInfo})
+		return
+	}
+	bridge := p.bridge
+	kernel.Go(p.ctx, &p.ocrTask, func(context.Context) (string, error) {
+		return bridge.ScanScreenOCR("en-US", "")
+	}, func(text string, err error) {
+		if err != nil {
+			p.host.Toast(ui.Toast{Title: "Screen OCR", Description: err.Error(), Type: native.ToastError})
+			return
+		}
+		if strings.TrimSpace(text) == "" {
+			return
+		}
+		if openSpotlight {
+			p.openSpotlightWithSelection(proactive.SelectionContext{
+				Text:    text,
+				AppName: "Screen OCR",
+				Source:  "ocr",
+			}, p.bridge.CursorPos())
+			return
+		}
+		p.inputText = text
+		p.lastInputHash = ""
+		p.activeTab = tabRun
+		p.host.ShowPage(workbenchPageID)
+	})
+}
+
+func (p *Plugin) speakActive() {
+	text := p.outputText
+	if p.spotStage == spotResult {
+		text = p.spotOutput
+	}
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if !p.bridge.Speak(text, "") {
+		p.host.Toast(ui.Toast{Title: "Speech unavailable", Type: native.ToastInfo})
+	}
+}
+
+func (p *Plugin) isDark() bool {
+	switch p.host.Appearance() {
+	case "light":
+		return false
+	case "dark":
+		return true
+	default:
+		return true
+	}
+}
+
+type llmResult struct {
+	Text      string
+	ElapsedMs int
+}
+
+func friendlyLLMError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, llm.ErrMissingKey) {
+		return "Missing API key. Add one in Settings -> AI Provider or set OPENCODE_API_KEY."
+	}
+	if errors.Is(err, llm.ErrInvalidKey) {
+		return "Invalid API key. Check your key in Settings -> AI Provider."
+	}
+	if errors.Is(err, context.Canceled) {
+		return "Cancelled."
+	}
+	return err.Error()
+}

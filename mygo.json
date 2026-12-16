@@ -1,0 +1,14 @@
+{
+  "name": "Koto",
+  "identifier": "io.github.xleotranx.koto",
+  "version": "0.1.0",
+  "out": "build",
+  "slug": "koto",
+  "copyright": "Copyright © 2026 Leo Tran",
+  "publisher": "Leo Tran",
+  "macos": {
+    "infoPlist": {
+      "NSAppleEventsUsageDescription": "Koto creates calendar events or opens links when you confirm a proactive action."
+    }
+  }
+}

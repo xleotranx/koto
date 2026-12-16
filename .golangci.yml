@@ -1,0 +1,71 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - exhaustive
+    - depguard
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: false
+    depguard:
+      rules:
+        contract:
+          files: ["**/internal/contract/**/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/egoist/mygo/ui"
+            - "github.com/xleotranx/wada-kit/kernel"
+            - "github.com/xleotranx/wada-kit/contract"
+            - "koto/internal/contract"
+        store:
+          files: ["**/internal/store/**/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "modernc.org/sqlite"
+            - "koto/internal/contract"
+        pure_go:
+          files:
+            - "**/internal/llm/**/*.go"
+            - "**/internal/detect/**/*.go"
+            - "**/internal/magicink/**/*.go"
+            - "!$test"
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "koto/internal/contract"
+        agent:
+          files: ["**/internal/agent/**/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/Pi-in-Go/PiG"
+            - "koto/internal/contract"
+            - "koto/internal/magicink"
+        platform:
+          files: ["**/internal/platform/**/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "C"
+        plugins:
+          files: ["**/internal/plugins/**/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/egoist/mygo"
+            - "github.com/xleotranx/wada-kit/kernel"
+            - "github.com/xleotranx/wada-kit/contract"
+            - "github.com/xleotranx/wada-kit/native"
+            - "koto/internal/agent"
+            - "koto/internal/contract"
+            - "koto/internal/store"
+            - "koto/internal/llm"
+            - "koto/internal/detect"
+            - "koto/internal/magicink"
+            - "koto/internal/platform"
