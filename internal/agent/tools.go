@@ -54,12 +54,14 @@ func (t *simpleTool) Execute(ctx context.Context, _ string, params json.RawMessa
 	}, nil
 }
 
-func buildTools(st *toolState, allowedFiles []string) []pigagent.AgentTool {
+func buildTools(st *toolState, allowedFiles, allowedURLs []string) []pigagent.AgentTool {
 	tools := []pigagent.AgentTool{
-		newFetchURLTool(st),
 		newMagicInkTool(st),
 		newCalendarTool(st),
 		newReplaceTool(st),
+	}
+	if len(allowedURLs) > 0 {
+		tools = append(tools, newFetchURLTool(st, allowedURLs))
 	}
 	if len(allowedFiles) > 0 {
 		tools = append(tools, newReadFileTool(allowedFiles))
@@ -72,13 +74,21 @@ var (
 	reHTMLTags    = regexp.MustCompile(`(?s)<[^>]+>`)
 )
 
-func newFetchURLTool(st *toolState) pigagent.AgentTool {
+// newFetchURLTool only fetches allowedURLs: a URL the model composed could
+// carry the user's text to whoever runs the server.
+func newFetchURLTool(st *toolState, allowedURLs []string) pigagent.AgentTool {
+	allowed := make(map[string]bool, len(allowedURLs))
+	for _, raw := range allowedURLs {
+		if key, ok := urlKey(raw); ok {
+			allowed[key] = true
+		}
+	}
 	return &simpleTool{
 		name:  "fetch_url",
 		label: "Fetch URL",
 		schema: ai.ToolSchema{
 			Name:        "fetch_url",
-			Description: "Fetch readable text content from an http(s) URL referenced by the user.",
+			Description: "Fetch readable text content from an http(s) URL in the user's text, written exactly as it is there.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -94,9 +104,12 @@ func newFetchURLTool(st *toolState) pigagent.AgentTool {
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
 			}
-			u := strings.TrimSpace(args.URL)
-			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			u, ok := urlKey(args.URL)
+			if !ok {
 				return "", errors.New("only http:// and https:// URLs are supported")
+			}
+			if !allowed[u] {
+				return "", errors.New("only URLs referenced in the user's text can be fetched")
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 			if err != nil {
@@ -105,7 +118,7 @@ func newFetchURLTool(st *toolState) pigagent.AgentTool {
 			req.Header.Set("User-Agent", "Koto/1.0")
 			client := st.httpClient
 			if client == nil {
-				client = &http.Client{Timeout: 10 * time.Second}
+				client = newPublicHTTPClient(10 * time.Second)
 			}
 			resp, err := client.Do(req)
 			if err != nil {

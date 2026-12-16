@@ -43,6 +43,8 @@ type Bridge interface {
 	StopSpeaking()
 
 	CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) error
+	// OpenPath opens a local file and waits until it was handed to an app, so
+	// call it off the UI thread.
 	OpenPath(path string, line int) error
 }
 

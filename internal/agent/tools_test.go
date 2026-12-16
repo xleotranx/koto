@@ -42,10 +42,10 @@ func TestReadFileToolOnlyAllowsReferencedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if findTool(buildTools(&toolState{}, nil), "read_local_file") != nil {
+	if findTool(buildTools(&toolState{}, nil, nil), "read_local_file") != nil {
 		t.Fatal("read_local_file must not be registered without a referenced path")
 	}
-	tool := findTool(buildTools(&toolState{}, []string{allowedFile}), "read_local_file")
+	tool := findTool(buildTools(&toolState{}, []string{allowedFile}, nil), "read_local_file")
 	if tool == nil {
 		t.Fatal("expected read_local_file when a path is referenced")
 	}
@@ -64,7 +64,7 @@ func TestReadFileToolOnlyAllowsReferencedPaths(t *testing.T) {
 }
 
 func TestReadFileToolRejectsNonRegularFile(t *testing.T) {
-	tool := findTool(buildTools(&toolState{}, []string{"/dev/zero"}), "read_local_file")
+	tool := findTool(buildTools(&toolState{}, []string{"/dev/zero"}, nil), "read_local_file")
 	if tool == nil {
 		t.Fatal("expected read_local_file")
 	}

@@ -31,7 +31,14 @@ var trackingParams = map[string]bool{
 	"ref": true, "ref_src": true, "spm": true, "_hsenc": true, "_hsmi": true,
 }
 
-// Suggest inspects sel in <1ms and returns ranked proactive suggestions.
+// Suggest runs on the UI thread whenever the text changes, so what reads the
+// whole text stops at a size that stays fast.
+const (
+	maxParseBytes = 1 << 20  // JSON and Base64 text worth parsing
+	codeHeadBytes = 16 << 10 // how much of the text is searched for code
+)
+
+// Suggest inspects sel and returns ranked proactive suggestions.
 func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	text := strings.TrimSpace(sel.Text)
 	if text == "" {
@@ -41,32 +48,30 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	var out []proactive.Suggestion
 
 	// 1. JSON Format / Minify (0ms deterministic)
-	if pretty, mini, ok := tryJSON(text); ok {
+	if isJSON(text) {
 		out = append(out,
 			proactive.Suggestion{
-				ActionID:     "local-json-format",
-				Title:        "Format JSON",
-				Subtitle:     "Pretty-print with 2-space indent · 0ms",
-				Badge:        "Instant",
-				Kind:         proactive.ActionLocal,
-				Score:        98,
-				Replaceable:  true,
-				LocalPreview: pretty,
+				ActionID:    "local-json-format",
+				Title:       "Format JSON",
+				Subtitle:    "Pretty-print with 2-space indent · 0ms",
+				Badge:       "Instant",
+				Kind:        proactive.ActionLocal,
+				Score:       98,
+				Replaceable: true,
 				RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
-					return pretty, nil
+					return formatJSON(text)
 				},
 			},
 			proactive.Suggestion{
-				ActionID:     "local-json-minify",
-				Title:        "Minify JSON",
-				Subtitle:     "Compact single-line JSON · 0ms",
-				Badge:        "Instant",
-				Kind:         proactive.ActionLocal,
-				Score:        76,
-				Replaceable:  true,
-				LocalPreview: mini,
+				ActionID:    "local-json-minify",
+				Title:       "Minify JSON",
+				Subtitle:    "Compact single-line JSON · 0ms",
+				Badge:       "Instant",
+				Kind:        proactive.ActionLocal,
+				Score:       76,
+				Replaceable: true,
 				RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
-					return mini, nil
+					return minifyJSON(text)
 				},
 			},
 		)
@@ -75,14 +80,13 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	// 2. Clean Tracking URL (0ms deterministic)
 	if cleaned, subtitle, ok := tryCleanURL(text); ok {
 		out = append(out, proactive.Suggestion{
-			ActionID:     "local-clean-url",
-			Title:        "Clean Tracking URL",
-			Subtitle:     subtitle,
-			Badge:        "Instant",
-			Kind:         proactive.ActionLocal,
-			Score:        97,
-			Replaceable:  true,
-			LocalPreview: cleaned,
+			ActionID:    "local-clean-url",
+			Title:       "Clean Tracking URL",
+			Subtitle:    subtitle,
+			Badge:       "Instant",
+			Kind:        proactive.ActionLocal,
+			Score:       97,
+			Replaceable: true,
 			RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 				return cleaned, nil
 			},
@@ -92,14 +96,13 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	// 3. JWT / Base64 Decode (0ms deterministic)
 	if decoded, label, subtitle, ok := tryDecodeToken(text); ok {
 		out = append(out, proactive.Suggestion{
-			ActionID:     "local-decode-token",
-			Title:        label,
-			Subtitle:     subtitle,
-			Badge:        "Instant",
-			Kind:         proactive.ActionLocal,
-			Score:        95,
-			Replaceable:  false,
-			LocalPreview: decoded,
+			ActionID:    "local-decode-token",
+			Title:       label,
+			Subtitle:    subtitle,
+			Badge:       "Instant",
+			Kind:        proactive.ActionLocal,
+			Score:       95,
+			Replaceable: false,
 			RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 				return decoded, nil
 			},
@@ -144,7 +147,7 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	}
 
 	// 5. Meeting / Date-Time -> Add to Calendar Living Action
-	if reDateTime.MatchString(text) && len(text) <= 420 {
+	if len(text) <= 420 && reDateTime.MatchString(text) {
 		out = append(out, proactive.Suggestion{
 			ActionID: "calendar-event",
 			Title:    "Add to Calendar",
@@ -181,7 +184,7 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	}
 
 	// 8. Code / Architecture -> Visual Diagram
-	if reCodeLike.MatchString(text) {
+	if reCodeLike.MatchString(text[:min(len(text), codeHeadBytes)]) {
 		out = append(out, proactive.Suggestion{
 			ActionID: "magic-diagram",
 			Title:    "Visual Diagram",
@@ -197,14 +200,13 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 		sorted := sortDedupeLines(lines)
 		if sorted != text {
 			out = append(out, proactive.Suggestion{
-				ActionID:     "local-sort-lines",
-				Title:        "Sort & Dedupe Lines",
-				Subtitle:     "Alphabetical unique lines · 0ms",
-				Badge:        "Instant",
-				Kind:         proactive.ActionLocal,
-				Score:        62,
-				Replaceable:  true,
-				LocalPreview: sorted,
+				ActionID:    "local-sort-lines",
+				Title:       "Sort & Dedupe Lines",
+				Subtitle:    "Alphabetical unique lines · 0ms",
+				Badge:       "Instant",
+				Kind:        proactive.ActionLocal,
+				Score:       62,
+				Replaceable: true,
 				RunLocal: func(context.Context, proactive.SelectionContext) (string, error) {
 					return sorted, nil
 				},
@@ -241,29 +243,24 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 	return out
 }
 
-func tryJSON(s string) (pretty string, minified string, ok bool) {
+func isJSON(s string) bool {
 	isObj := strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}")
 	isArr := strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]")
-	if !isObj && !isArr {
-		return "", "", false
-	}
-	var v any
-	if err := json.Unmarshal([]byte(s), &v); err != nil {
-		return "", "", false
-	}
-	var pBuf, mBuf bytes.Buffer
-	enc := json.NewEncoder(&pBuf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return "", "", false
-	}
-	mEnc := json.NewEncoder(&mBuf)
-	mEnc.SetEscapeHTML(false)
-	if err := mEnc.Encode(v); err != nil {
-		return "", "", false
-	}
-	return strings.TrimSpace(pBuf.String()), strings.TrimSpace(mBuf.String()), true
+	return (isObj || isArr) && len(s) <= maxParseBytes && json.Valid([]byte(s))
+}
+
+// formatJSON and minifyJSON change only whitespace: decoding would round large
+// numbers and reorder keys.
+func formatJSON(s string) (string, error) {
+	var b bytes.Buffer
+	err := json.Indent(&b, []byte(s), "", "  ")
+	return b.String(), err
+}
+
+func minifyJSON(s string) (string, error) {
+	var b bytes.Buffer
+	err := json.Compact(&b, []byte(s))
+	return b.String(), err
 }
 
 func tryCleanURL(s string) (cleaned, subtitle string, ok bool) {
@@ -290,7 +287,7 @@ func tryCleanURL(s string) (cleaned, subtitle string, ok bool) {
 }
 
 func tryDecodeToken(s string) (decoded, label, subtitle string, ok bool) {
-	if strings.ContainsAny(s, " \n\r\t") || len(s) < 12 {
+	if len(s) < 12 || len(s) > maxParseBytes || strings.ContainsAny(s, " \n\r\t") {
 		return "", "", "", false
 	}
 	parts := strings.Split(s, ".")
@@ -301,8 +298,9 @@ func tryDecodeToken(s string) (decoded, label, subtitle string, ok bool) {
 			var hObj map[string]any
 			var pObj map[string]any
 			if json.Unmarshal(hdr, &hObj) == nil && json.Unmarshal(pld, &pObj) == nil {
-				hPretty, _ := json.MarshalIndent(hObj, "", "  ")
-				pPretty, _ := json.MarshalIndent(pObj, "", "  ")
+				var hPretty, pPretty bytes.Buffer
+				_ = json.Indent(&hPretty, hdr, "", "  ")
+				_ = json.Indent(&pPretty, pld, "", "  ")
 				sub := "Decoded locally · 0ms"
 				if expRaw, ok := pObj["exp"].(float64); ok && expRaw > 0 {
 					expTime := time.Unix(int64(expRaw), 0)
@@ -312,7 +310,7 @@ func tryDecodeToken(s string) (decoded, label, subtitle string, ok bool) {
 						sub = "Valid until " + expTime.Format("2006-01-02 15:04") + " · 0ms"
 					}
 				}
-				return "Header:\n" + string(hPretty) + "\n\nPayload:\n" + string(pPretty), "Decode JWT", sub, true
+				return "Header:\n" + hPretty.String() + "\n\nPayload:\n" + pPretty.String(), "Decode JWT", sub, true
 			}
 		}
 	}
@@ -347,7 +345,7 @@ func FilePath(s string) (string, int, bool) {
 		return "", 0, false
 	}
 	path := m[1]
-	if !strings.Contains(path, "/") {
+	if !isSinglePath(path) {
 		return "", 0, false
 	}
 	line := 0
@@ -357,6 +355,25 @@ func FilePath(s string) (string, int, bool) {
 		}
 	}
 	return path, line, true
+}
+
+// isSinglePath tells a path from prose that mentions one. A path with spaces
+// has to start like one.
+func isSinglePath(p string) bool {
+	if !strings.Contains(p, "/") || strings.HasPrefix(p, "-") {
+		return false
+	}
+	if !strings.Contains(p, " ") {
+		return true
+	}
+	rooted := false
+	for _, prefix := range []string{"/", "~/", "./", "../"} {
+		rooted = rooted || strings.HasPrefix(p, prefix)
+		if strings.Contains(p, " "+prefix) {
+			return false
+		}
+	}
+	return rooted
 }
 
 func nonEmptyLines(s string) []string {

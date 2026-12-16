@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -247,6 +248,8 @@ func (p *Plugin) triggerInAppSpotlight() {
 }
 
 // resetSpotlightResult clears the previous outcome so a new one starts clean.
+// It keeps spotApplied: the app still holds that text, and Undo must come
+// before another Replace.
 func (p *Plugin) resetSpotlightResult() {
 	p.spotRunning = false
 	p.spotOutput = ""
@@ -254,12 +257,13 @@ func (p *Plugin) resetSpotlightResult() {
 	p.spotElapsedMs = 0
 	p.spotShowDiff = false
 	p.spotDiffSpans = nil
-	p.spotReplaced = false
+	p.spotCopied = false
 	p.spotEditFailed = false
 	p.spotHistory = nil
 	p.spotHasCal = false
 	p.spotCalSaved = false
 	p.spotCalErr = ""
+	p.spotCalTask = nil
 	p.spotWebHTML = ""
 	p.spotSteps = nil
 }
@@ -276,6 +280,7 @@ func (p *Plugin) openSpotlightWithSelection(sel proactive.SelectionContext, anch
 	p.spotActionID = ""
 	p.spotAdHocPrompt = ""
 	p.spotKind = ""
+	p.spotApplied = ""
 	p.spotPinned = false
 	p.spotFollowup = ""
 	p.spotClipPreview = ""
@@ -324,8 +329,22 @@ func (p *Plugin) cancelSpotlightRun() {
 
 func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 	if s.Kind == proactive.ActionOS && s.FilePath != "" {
-		_ = p.bridge.OpenPath(s.FilePath, s.FileLine)
-		p.hideSpotlight()
+		p.cancelSpotlightRun()
+		p.openPath(&p.spotTask, s, func(err error) {
+			if err == nil {
+				p.hideSpotlight()
+				return
+			}
+			p.resetSpotlightResult()
+			p.spotStage = spotResult
+			p.spotActionID = s.ActionID
+			p.spotAdHocPrompt = s.Title
+			p.spotKind = s.Kind
+			p.spotErr = err.Error()
+			if p.spotWin != nil {
+				p.spotWin.Invalidate()
+			}
+		})
 		return
 	}
 	if s.Kind == proactive.ActionLocal && s.RunLocal != nil {
@@ -336,6 +355,10 @@ func (p *Plugin) executeSpotlightSuggestion(s proactive.Suggestion) {
 		p.spotActionID = s.ActionID
 		p.spotAdHocPrompt = s.Title
 		p.spotKind = proactive.ActionLocal
+		p.spotMode = proactive.OutputShow
+		if s.Replaceable {
+			p.spotMode = proactive.OutputReplace
+		}
 		if err != nil {
 			p.spotErr = err.Error()
 		} else {
@@ -383,6 +406,7 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 	p.spotActionID = act.ID
 	p.spotAdHocPrompt = adHocPrompt
 	p.spotKind = act.Kind
+	p.spotMode = act.OutputMode
 	p.spotRunning = true
 
 	if adHocPrompt != "" || act.Kind == proactive.ActionAgent {
@@ -409,19 +433,12 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 	apiKey := p.effectiveAPIKey()
 	client := p.llmClient
 
+	show := p.streamToSpotlight(scope, gen)
 	kernel.Go(scope, &p.spotTask, func(ctx context.Context) (llmResult, error) {
 		var acc strings.Builder
 		full, ms, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, msgs), func(delta string) {
 			acc.WriteString(delta)
-			snap := acc.String()
-			scope.Post(func() {
-				if p.spotGen == gen {
-					p.spotOutput = snap
-					if p.spotWin != nil {
-						p.spotWin.Invalidate()
-					}
-				}
-			})
+			show(acc.String())
 		})
 		return llmResult{Text: full, ElapsedMs: ms}, err
 	}, func(res llmResult, err error) {
@@ -446,11 +463,24 @@ func (p *Plugin) executeSpotlightAction(act proactive.Action, adHocPrompt string
 		if act.Kind == proactive.ActionMagicInk {
 			p.renderSpotlightMagicInk(act.PresetID, res.Text)
 		}
+		p.autoCopySpotlight()
 		if act.ID != "adhoc" {
 			_ = p.db.RecordUsage(act.ID)
 			p.reloadActions()
 		}
 		p.recordHistory(act, p.spotSel.AppName, text, res.Text, model, res.ElapsedMs)
+		if p.spotWin != nil {
+			p.spotWin.Invalidate()
+		}
+	})
+}
+
+func (p *Plugin) streamToSpotlight(scope *kernel.Scope, gen uint64) func(string) {
+	return streamTo(scope, func(text string) {
+		if p.spotGen != gen || !p.spotRunning {
+			return
+		}
+		p.spotOutput = text
 		if p.spotWin != nil {
 			p.spotWin.Invalidate()
 		}
@@ -472,8 +502,10 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 	if instr == "" {
 		instr = act.Prompt
 	}
+	urls := append(p.allowedURLs(act, text), agent.ExtractURLs(adHocPrompt)...)
 	sysPrompt := AgentSystemPrompt(appName, time.Now().Format("2006-01-02"), writable, instr)
 
+	show := p.streamToSpotlight(scope, gen)
 	kernel.Go(scope, &p.spotTask, func(ctx context.Context) (agent.Outcome, error) {
 		return runner.Run(ctx, agent.Request{
 			BaseURL:      baseURL,
@@ -487,17 +519,9 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 			Today:        time.Now().Format("2006-01-02"),
 			EnableTools:  true,
 			Files:        allowedFilePaths(text),
+			URLs:         urls,
 		}, agent.Callbacks{
-			OnDelta: func(full string) {
-				scope.Post(func() {
-					if p.spotGen == gen {
-						p.spotOutput = full
-						if p.spotWin != nil {
-							p.spotWin.Invalidate()
-						}
-					}
-				})
-			},
+			OnDelta: show,
 			OnSteps: func(steps []agent.ToolStep) {
 				scope.Post(func() {
 					if p.spotGen == gen {
@@ -535,6 +559,7 @@ func (p *Plugin) runSpotlightAgent(scope *kernel.Scope, gen uint64, act proactiv
 			p.spotKind = proactive.ActionMagicInk
 			p.renderSpotlightMagicInk(out.MagicInkKind, out.MagicInkRaw)
 		}
+		p.autoCopySpotlight()
 		if act.ID != "" && act.ID != "adhoc" {
 			_ = p.db.RecordUsage(act.ID)
 			p.reloadActions()
@@ -558,6 +583,7 @@ func (p *Plugin) runSpotlightFollowup(instruction string) {
 	gen := p.spotGen
 
 	p.spotFollowup = ""
+	p.spotCopied = false
 	p.spotRunning = true
 	p.spotErr = ""
 	p.spotHistory = append(p.spotHistory, llm.Message{Role: "user", Content: q})
@@ -573,19 +599,12 @@ func (p *Plugin) runSpotlightFollowup(instruction string) {
 	client := p.llmClient
 	origText := p.spotSel.Text
 
+	show := p.streamToSpotlight(scope, gen)
 	kernel.Go(scope, &p.spotTask, func(ctx context.Context) (llmResult, error) {
 		var acc strings.Builder
 		full, ms, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, msgs), func(delta string) {
 			acc.WriteString(delta)
-			snap := acc.String()
-			scope.Post(func() {
-				if p.spotGen == gen {
-					p.spotOutput = snap
-					if p.spotWin != nil {
-						p.spotWin.Invalidate()
-					}
-				}
-			})
+			show(acc.String())
 		})
 		return llmResult{Text: full, ElapsedMs: ms}, err
 	}, func(res llmResult, err error) {
@@ -604,6 +623,7 @@ func (p *Plugin) runSpotlightFollowup(instruction string) {
 		if p.spotKind == proactive.ActionMagicInk {
 			p.renderSpotlightMagicInk(act.PresetID, res.Text)
 		}
+		p.autoCopySpotlight()
 		if p.spotWin != nil {
 			p.spotWin.Invalidate()
 		}
@@ -625,16 +645,28 @@ func (p *Plugin) renderSpotlightMagicInk(presetID, raw string) {
 	}
 }
 
+// autoCopySpotlight copies the result of an action set to do so.
+func (p *Plugin) autoCopySpotlight() {
+	if p.spotMode == proactive.OutputCopy && p.spotOutput != "" {
+		p.spotCopied = p.host.Copy(p.spotOutput) == nil
+	}
+}
+
 func (p *Plugin) applySpotlightReplace(undo bool) bool {
-	if !p.spotSel.Writable || p.spotSel.TargetID == 0 || p.spotOutput == "" {
+	text := p.spotOutput
+	if undo {
+		text = p.spotApplied
+	}
+	if !p.spotSel.Writable || p.spotSel.TargetID == 0 || text == "" {
 		return false
 	}
-	ok := p.bridge.ReplaceText(p.spotSel.TargetID, p.spotSel.Text, p.spotOutput, undo)
+	ok := p.bridge.ReplaceText(p.spotSel.TargetID, p.spotSel.Text, text, undo)
+	p.spotEditFailed = !ok
 	if ok {
-		p.spotReplaced = !undo
-		p.spotEditFailed = false
-	} else {
-		p.spotEditFailed = true
+		p.spotApplied = text
+		if undo {
+			p.spotApplied = ""
+		}
 	}
 	if p.spotWin != nil {
 		p.spotWin.Invalidate()
@@ -643,15 +675,20 @@ func (p *Plugin) applySpotlightReplace(undo bool) bool {
 }
 
 func (p *Plugin) confirmSpotlightCalendar() {
-	if !p.spotHasCal || p.spotCalSaved || p.spotCalTask.Running() {
+	if !p.spotHasCal || p.spotCalSaved || p.spotCalTask != nil && p.spotCalTask.Running() {
 		return
 	}
 	d := p.spotCalDraft
 	p.spotCalErr = ""
-	bridge := p.bridge
-	kernel.Go(p.ctx, &p.spotCalTask, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
-	}, func(_ struct{}, err error) {
+	task := &kernel.Task{}
+	p.spotCalTask = task
+	p.saveCalendarEvent(task, d, func(err error) {
+		if p.spotCalTask != task {
+			if err != nil {
+				p.calendarFailedToast(d, err)
+			}
+			return
+		}
 		if err != nil {
 			p.spotCalErr = err.Error()
 		} else {
@@ -852,14 +889,20 @@ func (p *Plugin) spotlightInputView(c *ui.Context, pal native.Palette) {
 									ui.Text(c, rCopy.action.Description).FontSize(11).TextColor(pal.Muted).SingleLine()
 								}
 							})
-							if rCopy.action.Shortcut > 0 {
-								ui.Text(c, fmt.Sprintf("⌘%d", rCopy.action.Shortcut)).FontSize(11).TextColor(pal.Faint)
-							}
 						}
 					})
 				})
 			}
 		})
+	})
+}
+
+// boostedIn reports whether a is to come first in the app sel is from.
+func boostedIn(a proactive.Action, sel proactive.SelectionContext) bool {
+	app := strings.ToLower(sel.AppName + "\n" + sel.BundleID)
+	return slices.ContainsFunc(a.AppBoost, func(hint string) bool {
+		hint = strings.ToLower(strings.TrimSpace(hint))
+		return hint != "" && strings.Contains(app, hint)
 	})
 }
 
@@ -873,9 +916,19 @@ func (p *Plugin) buildSpotlightRows(q string) []spotlightRow {
 		}
 	}
 	low := strings.ToLower(q)
-	for _, pinned := range []bool{true, false} {
+	rank := func(a proactive.Action) int {
+		switch {
+		case boostedIn(a, p.spotSel):
+			return 0
+		case a.Pinned:
+			return 1
+		default:
+			return 2
+		}
+	}
+	for r := range 3 {
 		for _, a := range p.actions {
-			if a.Pinned != pinned {
+			if rank(a) != r {
 				continue
 			}
 			if low != "" && !strings.Contains(strings.ToLower(a.Name+" "+a.Description+" "+a.Category), low) {
@@ -918,6 +971,8 @@ func (p *Plugin) spotlightResultView(c *ui.Context, pal native.Palette) {
 		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
 		if p.spotRunning {
 			ui.Text(c, "Working…").FontSize(11.5).TextColor(pal.Orange)
+		} else if p.spotCopied {
+			ui.Text(c, "Copied").FontSize(11.5).TextColor(pal.GreenBadge)
 		} else if p.spotElapsedMs > 0 {
 			ui.Text(c, fmt.Sprintf("%d ms", p.spotElapsedMs)).FontSize(11.5).TextColor(pal.Muted)
 		}
@@ -1015,10 +1070,14 @@ func (p *Plugin) spotlightResultView(c *ui.Context, pal native.Palette) {
 				p.hideSpotlight()
 			})
 
-			if p.spotSel.Writable && !p.spotHasCal {
-				if p.spotReplaced {
+			if p.spotSel.Writable && (p.spotApplied != "" || p.spotMode == proactive.OutputReplace && !p.spotHasCal) {
+				if p.spotApplied != "" {
 					c.Key("spot:undo")
-					native.Button(c, "Undo Replace", native.ButtonSecondary).Height(28).Padding(0, 12).OnClick(func() {
+					lbl := "Undo Replace"
+					if p.spotEditFailed {
+						lbl = "Text changed, can't undo"
+					}
+					native.Button(c, lbl, native.ButtonSecondary).Height(28).Padding(0, 12).OnClick(func() {
 						p.applySpotlightReplace(true)
 					})
 				} else {

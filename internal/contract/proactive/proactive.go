@@ -23,10 +23,9 @@ const (
 type OutputMode string
 
 const (
-	OutputShow    OutputMode = "show"    // Show in popup / canvas
+	OutputShow    OutputMode = "show"    // Show only
 	OutputReplace OutputMode = "replace" // Offer safe in-place Replace & Undo when writable
 	OutputCopy    OutputMode = "copy"    // Auto-copy result and notify
-	OutputAppend  OutputMode = "append"  // Insert below original selection
 )
 
 // Action defines a reusable proactive action stored in SQLite.
@@ -41,9 +40,8 @@ type Action struct {
 	Prompt        string     `json:"prompt"`
 	OutputMode    OutputMode `json:"output_mode"`
 	Pinned        bool       `json:"pinned"`
-	Shortcut      int        `json:"shortcut"` // 0 = none, 1..9 = Cmd+1..9
 	ModelOverride string     `json:"model_override,omitempty"`
-	AppBoost      []string   `json:"app_boost,omitempty"` // App names/bundle hints to boost priority
+	AppBoost      []string   `json:"app_boost,omitempty"` // App names or bundle IDs that list the action first in Spotlight
 	UsageCount    int        `json:"usage_count"`
 	LastUsedAt    int64      `json:"last_used_at"`
 }
@@ -77,17 +75,16 @@ type CalendarDraft struct {
 
 // Suggestion is a proactive action recommendation surfaced for the current context.
 type Suggestion struct {
-	ActionID     string
-	Title        string
-	Subtitle     string
-	Badge        string
-	Kind         ActionKind
-	Score        int
-	Replaceable  bool
-	LocalPreview string
-	FilePath     string
-	FileLine     int
-	RunLocal     func(ctx context.Context, sel SelectionContext) (string, error)
+	ActionID    string
+	Title       string
+	Subtitle    string
+	Badge       string
+	Kind        ActionKind
+	Score       int
+	Replaceable bool
+	FilePath    string
+	FileLine    int
+	RunLocal    func(ctx context.Context, sel SelectionContext) (string, error)
 }
 
 // Detector inspects a selection context in <1ms and returns ranked suggestions.

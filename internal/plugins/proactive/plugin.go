@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -121,6 +122,8 @@ type Plugin struct {
 	setHotkey   *kernel.Setting[string]
 	setQuickAct *kernel.Setting[string]
 
+	hotkeyScope *kernel.Scope // holds the global Spotlight command
+
 	// Secrets & provider UI state
 	apiKey          string
 	apiKeyDraft     string
@@ -130,6 +133,7 @@ type Plugin struct {
 	hasTestResult   bool
 	testMsg         string
 	testTask        kernel.Task
+	secretTask      kernel.Task
 	customBaseDraft string
 	customModel     string
 
@@ -137,7 +141,8 @@ type Plugin struct {
 	actions       []proactive.Action
 	history       []store.HistoryEntry
 	histQuery     string
-	histFilter    string
+	histFilter    string // an action ID, or "" for all
+	histActions   []store.HistoryAction
 	histStarred   bool
 	histListState ui.ListState
 
@@ -145,7 +150,8 @@ type Plugin struct {
 	activeTab      workbenchTab
 	runScope       *kernel.Scope
 	runTask        kernel.Task
-	calTask        kernel.Task
+	calTask        *kernel.Task // of this run; a later run gets its own
+	openTask       kernel.Task
 	runGen         uint64
 	selectedAction string
 	activeTitle    string
@@ -207,7 +213,9 @@ type Plugin struct {
 	spotPinned      bool
 	spotShowDiff    bool
 	spotDiffSpans   []detect.DiffSpan
-	spotReplaced    bool
+	spotApplied     string // what Replace wrote and Undo takes back
+	spotMode        proactive.OutputMode
+	spotCopied      bool
 	spotEditFailed  bool
 	spotFollowup    string
 	spotHistory     []llm.Message
@@ -219,7 +227,7 @@ type Plugin struct {
 	spotGen         uint64
 	spotScope       *kernel.Scope
 	spotTask        kernel.Task
-	spotCalTask     kernel.Task
+	spotCalTask     *kernel.Task // of this result; a later one gets its own
 	spotAnchor      platform.Point
 	spotClipPreview string
 	spotWebHTML     string
@@ -266,7 +274,6 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		p.agentRunner = agent.NewRunner()
 	}
 	p.histListState.KeepOffset = true
-	p.histFilter = "All"
 	p.recipeCat = "All"
 
 	dbPath := ":memory:"
@@ -334,13 +341,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 }
 
 func (p *Plugin) registerCommands(c *kernel.Context) {
-	hk := p.currentHotkeyAcc()
-	kernel.Contribute(c, kernel.Commands, "proactive.spotlight.global", 0, kernel.Command{
-		Title:  "Open Spotlight",
-		Menu:   "Actions",
-		Global: hk,
-		Run:    p.triggerGlobalSpotlight,
-	})
+	p.registerHotkey()
 	kernel.Contribute(c, kernel.Commands, "proactive.spotlight.inapp", 1, kernel.Command{
 		Title: "Spotlight…",
 		Menu:  "Actions",
@@ -416,6 +417,21 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 	})
 }
 
+// registerHotkey binds the global Spotlight shortcut the settings name, in
+// place of the one before.
+func (p *Plugin) registerHotkey() {
+	if p.hotkeyScope != nil {
+		p.hotkeyScope.Dispose()
+	}
+	p.hotkeyScope = p.ctx.NewScope()
+	kernel.Contribute(p.hotkeyScope, kernel.Commands, "proactive.spotlight.global", 0, kernel.Command{
+		Title:  "Open Spotlight",
+		Menu:   "Actions",
+		Global: p.currentHotkeyAcc(),
+		Run:    p.triggerGlobalSpotlight,
+	})
+}
+
 func (p *Plugin) currentHotkeyAcc() string {
 	id := p.setHotkey.Get()
 	for _, opt := range hotkeyOptions {
@@ -424,6 +440,11 @@ func (p *Plugin) currentHotkeyAcc() string {
 		}
 	}
 	return hotkeyOptions[0].Acc
+}
+
+// hotkeyHint is the global Spotlight shortcut as macOS writes it, such as ⌥T.
+func (p *Plugin) hotkeyHint() string {
+	return strings.NewReplacer("cmd", "⌘", "shift", "⇧", "alt", "⌥", "t", "T", "q", "Q", "+", "").Replace(p.currentHotkeyAcc())
 }
 
 func (p *Plugin) cleanupRuntime() {
@@ -457,7 +478,7 @@ func (p *Plugin) loadSecretKeyAsync() {
 	if p.headless || !mygo.App.IsReady() {
 		return
 	}
-	kernel.Go(p.ctx, &p.testTask, func(context.Context) (string, error) {
+	kernel.Go(p.ctx, &p.secretTask, func(context.Context) (string, error) {
 		raw, err := mygo.Secrets.Service(secretsService).Get(secretsKeyName)
 		if err != nil {
 			return "", err
@@ -511,6 +532,12 @@ func (p *Plugin) reloadActions() {
 }
 
 func (p *Plugin) reloadHistory() {
+	if actions, err := p.db.HistoryActions(); err == nil {
+		p.histActions = actions
+		if !slices.ContainsFunc(actions, func(a store.HistoryAction) bool { return a.ID == p.histFilter }) {
+			p.histFilter = ""
+		}
+	}
 	list, err := p.db.SearchHistory(p.histQuery, p.histFilter, p.histStarred, 200)
 	if err == nil {
 		p.history = list
@@ -523,6 +550,16 @@ func allowedFilePaths(text string) []string {
 		return []string{path}
 	}
 	return nil
+}
+
+// allowedURLs returns the web addresses the agent may fetch: those in text
+// and in act's prompt, unless a model wrote that prompt.
+func (p *Plugin) allowedURLs(act proactive.Action, text string) []string {
+	urls := agent.ExtractURLs(text)
+	if _, ok := p.findAction(act.ID); ok {
+		urls = append(urls, agent.ExtractURLs(act.Prompt)...)
+	}
+	return urls
 }
 
 func (p *Plugin) findAction(id string) (proactive.Action, bool) {
@@ -644,9 +681,11 @@ func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
 
 func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
 	if s.Kind == proactive.ActionOS && s.FilePath != "" {
-		if err := p.bridge.OpenPath(s.FilePath, s.FileLine); err != nil {
-			p.host.Toast(ui.Toast{Title: "Couldn't open path", Description: err.Error(), Type: native.ToastError})
-		}
+		p.openPath(&p.openTask, s, func(err error) {
+			if err != nil {
+				p.host.Toast(ui.Toast{Title: "Couldn't open path", Description: err.Error(), Type: native.ToastError})
+			}
+		})
 		return
 	}
 	if s.Kind == proactive.ActionLocal && s.RunLocal != nil {
@@ -670,6 +709,13 @@ func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
 	}
 }
 
+func (p *Plugin) openPath(task *kernel.Task, s proactive.Suggestion, done func(error)) {
+	bridge := p.bridge
+	kernel.Go(p.ctx, task, func(context.Context) (struct{}, error) {
+		return struct{}{}, bridge.OpenPath(s.FilePath, s.FileLine)
+	}, func(_ struct{}, err error) { done(err) })
+}
+
 func (p *Plugin) cancelWorkbenchRun() {
 	if p.runScope != nil {
 		p.runScope.Dispose()
@@ -691,6 +737,7 @@ func (p *Plugin) resetWorkbenchOutcome() {
 	p.hasCalendar = false
 	p.calendarSaved = false
 	p.calendarErr = ""
+	p.calTask = nil
 	p.wbWebViewHTML = ""
 	p.agentSteps = nil
 	p.conversation = nil
@@ -732,21 +779,16 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	apiKey := p.effectiveAPIKey()
 	client := p.llmClient
 
+	show := streamTo(scope, func(text string) {
+		if p.runGen == gen && p.running {
+			p.outputText = text
+		}
+	})
 	kernel.Go(scope, &p.runTask, func(ctx context.Context) (llmResult, error) {
 		var acc strings.Builder
-		full, ms, err := client.Stream(ctx, llm.Request{
-			BaseURL:  baseURL,
-			APIKey:   apiKey,
-			Model:    model,
-			Messages: msgs,
-		}, func(delta string) {
+		full, ms, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, msgs), func(delta string) {
 			acc.WriteString(delta)
-			snap := acc.String()
-			scope.Post(func() {
-				if p.runGen == gen {
-					p.outputText = snap
-				}
-			})
+			show(acc.String())
 		})
 		return llmResult{Text: full, ElapsedMs: ms}, err
 	}, func(res llmResult, err error) {
@@ -768,6 +810,7 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 		if act.Kind == proactive.ActionMagicInk {
 			p.renderWorkbenchMagicInk(act.PresetID, res.Text)
 		}
+		p.autoCopyWorkbench(act)
 		_ = p.db.RecordUsage(act.ID)
 		p.reloadActions()
 		p.recordHistory(act, "Koto", text, res.Text, model, res.ElapsedMs)
@@ -783,8 +826,14 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, gen uint64, act proactiv
 	apiKey := p.effectiveAPIKey()
 	providerID := p.setPreset.Get()
 	runner := p.agentRunner
+	urls := p.allowedURLs(act, text)
 	sysPrompt := AgentSystemPrompt("Koto", time.Now().Format("2006-01-02"), false, act.Prompt)
 
+	show := streamTo(scope, func(text string) {
+		if p.runGen == gen && p.running {
+			p.outputText = text
+		}
+	})
 	kernel.Go(scope, &p.runTask, func(ctx context.Context) (agent.Outcome, error) {
 		return runner.Run(ctx, agent.Request{
 			BaseURL:      baseURL,
@@ -798,14 +847,9 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, gen uint64, act proactiv
 			Today:        time.Now().Format("2006-01-02"),
 			EnableTools:  true,
 			Files:        allowedFilePaths(text),
+			URLs:         urls,
 		}, agent.Callbacks{
-			OnDelta: func(full string) {
-				scope.Post(func() {
-					if p.runGen == gen {
-						p.outputText = full
-					}
-				})
-			},
+			OnDelta: show,
 			OnSteps: func(steps []agent.ToolStep) {
 				scope.Post(func() {
 					if p.runGen == gen {
@@ -837,6 +881,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, gen uint64, act proactiv
 			p.activeKind = proactive.ActionMagicInk
 			p.renderWorkbenchMagicInk(out.MagicInkKind, out.MagicInkRaw)
 		}
+		p.autoCopyWorkbench(act)
 		_ = p.db.RecordUsage(act.ID)
 		p.reloadActions()
 		p.recordHistory(act, "Koto", text, p.outputText, model, out.ElapsedMs)
@@ -874,21 +919,16 @@ func (p *Plugin) runWorkbenchFollowup(instruction string) {
 	client := p.llmClient
 	origInput := p.inputText
 
+	show := streamTo(scope, func(text string) {
+		if p.runGen == gen && p.running {
+			p.outputText = text
+		}
+	})
 	kernel.Go(scope, &p.runTask, func(ctx context.Context) (llmResult, error) {
 		var acc strings.Builder
-		full, ms, err := client.Stream(ctx, llm.Request{
-			BaseURL:  baseURL,
-			APIKey:   apiKey,
-			Model:    model,
-			Messages: msgs,
-		}, func(delta string) {
+		full, ms, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, msgs), func(delta string) {
 			acc.WriteString(delta)
-			snap := acc.String()
-			scope.Post(func() {
-				if p.runGen == gen {
-					p.outputText = snap
-				}
-			})
+			show(acc.String())
 		})
 		return llmResult{Text: full, ElapsedMs: ms}, err
 	}, func(res llmResult, err error) {
@@ -908,7 +948,20 @@ func (p *Plugin) runWorkbenchFollowup(instruction string) {
 			}
 			p.renderWorkbenchMagicInk(presetID, res.Text)
 		}
+		p.autoCopyWorkbench(act)
 	})
+}
+
+// autoCopyWorkbench copies the result of an action set to do so.
+func (p *Plugin) autoCopyWorkbench(act proactive.Action) {
+	if act.OutputMode != proactive.OutputCopy || p.outputText == "" {
+		return
+	}
+	if err := p.host.Copy(p.outputText); err != nil {
+		p.host.Toast(ui.Toast{Title: "Couldn't copy the result", Description: err.Error(), Type: native.ToastError})
+		return
+	}
+	p.host.Toast(ui.Toast{Title: "Copied to clipboard", Description: act.Name, Type: native.ToastSuccess})
 }
 
 func (p *Plugin) renderWorkbenchMagicInk(presetID, raw string) {
@@ -941,21 +994,40 @@ func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
 	return path, os.WriteFile(path, []byte(htmlDoc), 0o600)
 }
 
+// saveCalendarEvent creates d's event. A later run does not cancel it: that
+// could stop it halfway, with no telling whether the event exists.
+func (p *Plugin) saveCalendarEvent(task *kernel.Task, d proactive.CalendarDraft, done func(error)) {
+	bridge := p.bridge
+	kernel.Go(p.ctx, task, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
+	}, func(_ struct{}, err error) { done(err) })
+}
+
+func (p *Plugin) calendarFailedToast(d proactive.CalendarDraft, err error) {
+	p.host.Toast(ui.Toast{Title: "Couldn't add " + d.Title, Description: err.Error(), Type: native.ToastError})
+}
+
 func (p *Plugin) confirmWorkbenchCalendar() {
-	if !p.hasCalendar || p.calendarSaved || p.calTask.Running() {
+	if !p.hasCalendar || p.calendarSaved || p.calTask != nil && p.calTask.Running() {
 		return
 	}
 	d := p.calendarDraft
 	p.calendarErr = ""
-	bridge := p.bridge
-	kernel.Go(p.ctx, &p.calTask, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
-	}, func(_ struct{}, err error) {
+	task := &kernel.Task{}
+	p.calTask = task
+	p.saveCalendarEvent(task, d, func(err error) {
+		current := p.calTask == task
 		if err != nil {
-			p.calendarErr = err.Error()
+			if current {
+				p.calendarErr = err.Error()
+			} else {
+				p.calendarFailedToast(d, err)
+			}
 			return
 		}
-		p.calendarSaved = true
+		if current {
+			p.calendarSaved = true
+		}
 		p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
 	})
 }

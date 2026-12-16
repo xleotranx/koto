@@ -120,7 +120,11 @@ func (p *Plugin) settingsCaptureView(c *ui.Context) {
 					c.Key("hk:" + opt.ID)
 					o := opt
 					native.Choice(c, o.Label, curHK == o.ID, func() {
-						_ = p.setHotkey.Set(o.ID)
+						if err := p.setHotkey.Set(o.ID); err != nil {
+							p.host.Toast(ui.Toast{Title: "Couldn't change the shortcut", Description: err.Error(), Type: native.ToastError})
+							return
+						}
+						p.registerHotkey()
 						p.host.Toast(ui.Toast{Title: "Shortcut updated", Description: o.Label, Type: native.ToastInfo})
 					})
 				}

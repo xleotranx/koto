@@ -71,3 +71,34 @@ func TestStreamSSEAndErrors(t *testing.T) {
 		t.Fatalf("expected ErrMissingKey, got %v", err)
 	}
 }
+
+func TestStreamRejectsOtherResponses(t *testing.T) {
+	for _, tc := range []struct{ contentType, body string }{
+		{"text/html", "<html>Log in to the network</html>"},
+		{"application/json", `{"status":"ok"}`},
+		{"text/event-stream", ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", tc.contentType)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		if out, _, err := NewClient().Stream(context.Background(), Request{BaseURL: srv.URL}, nil); err == nil {
+			t.Errorf("%s: Stream = %q, want an error", tc.contentType, out)
+		}
+		if _, err := NewClient().TestConnection(context.Background(), srv.URL, "", "m"); err == nil {
+			t.Errorf("%s: TestConnection passed", tc.contentType)
+		}
+		srv.Close()
+	}
+}
+
+func TestIsLocalURL(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"http://localhost:11434/v1": true, "http://127.0.0.1/v1": true, "http://[::1]:8080": true,
+		"https://opencode.ai/zen": false, "http://localhost.example.com/v1": false, "": false,
+	} {
+		if got := IsLocalURL(raw); got != want {
+			t.Errorf("IsLocalURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}

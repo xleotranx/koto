@@ -12,16 +12,13 @@ import (
 	"time"
 
 	"koto/internal/contract/proactive"
+	"koto/internal/llm"
 
 	pigagent "github.com/Pi-in-Go/PiG/agent"
 	"github.com/Pi-in-Go/PiG/ai"
 )
 
-const (
-	defaultBaseURL    = "https://opencode.ai/zen/go/v1"
-	defaultModel      = "deepseek-v4.1-flash"
-	defaultProviderID = "opencode-go"
-)
+const defaultProviderID = "opencode-go"
 
 // ToolStep represents a single tool invocation observed during an agent run.
 type ToolStep struct {
@@ -46,6 +43,9 @@ type Request struct {
 	// Files lists local paths referenced by the user's selection. Only these
 	// can be read by read_local_file.
 	Files []string
+	// URLs lists web addresses the user referenced. Only these can be
+	// fetched by fetch_url.
+	URLs []string
 }
 
 // Callbacks receives live streaming deltas and tool-execution progress.
@@ -71,22 +71,22 @@ type Runner struct {
 	HTTPClient *http.Client
 }
 
-// NewRunner returns a Runner with default HTTP transport settings.
+// NewRunner returns a Runner whose tools reach public addresses only.
 func NewRunner() *Runner {
 	return &Runner{
-		HTTPClient: &http.Client{Timeout: 12 * time.Second},
+		HTTPClient: newPublicHTTPClient(12 * time.Second),
 	}
 }
 
 // Run executes req through PiG's agent loop and returns the final Outcome.
 func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, error) {
 	baseURL := normalizeBaseURL(req.BaseURL)
-	if strings.TrimSpace(req.APIKey) == "" && !isLocalURL(baseURL) {
+	if strings.TrimSpace(req.APIKey) == "" && !llm.IsLocalURL(baseURL) {
 		return Outcome{}, errors.New("missing API key: configure one in Settings -> AI Provider or set OPENCODE_API_KEY")
 	}
 	modelID := strings.TrimSpace(req.Model)
 	if modelID == "" {
-		modelID = defaultModel
+		modelID = llm.DefaultModel
 	}
 	providerID := strings.TrimSpace(req.ProviderID)
 	if providerID == "" {
@@ -112,7 +112,7 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 	state := &toolState{httpClient: r.HTTPClient}
 	var tools []pigagent.AgentTool
 	if req.EnableTools {
-		tools = buildTools(state, req.Files)
+		tools = buildTools(state, req.Files, req.URLs)
 	}
 
 	var (
@@ -127,7 +127,7 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 	}
 
 	apiKey := strings.TrimSpace(req.APIKey)
-	if apiKey == "" && isLocalURL(baseURL) {
+	if apiKey == "" && llm.IsLocalURL(baseURL) {
 		apiKey = "ollama"
 	}
 
@@ -229,23 +229,20 @@ func (r *Runner) Run(ctx context.Context, req Request, cb Callbacks) (Outcome, e
 	if out.Text == "" && out.Replacement != "" {
 		out.Text = out.Replacement
 	}
+	if out.Text == "" && out.MagicInkRaw == "" && out.Calendar == nil {
+		return Outcome{}, errors.New("the provider returned an empty response: check the base URL and model")
+	}
 	return out, nil
 }
 
 func normalizeBaseURL(raw string) string {
 	u := strings.TrimSpace(raw)
 	if u == "" {
-		u = defaultBaseURL
+		u = llm.DefaultBaseURL
 	}
 	u = strings.TrimRight(u, "/")
 	u = strings.TrimSuffix(u, "/chat/completions")
 	return u
-}
-
-func isLocalURL(raw string) bool {
-	return strings.Contains(raw, "://localhost") ||
-		strings.Contains(raw, "://127.0.0.1") ||
-		strings.Contains(raw, "://[::1]")
 }
 
 func lastAssistant(msgs []pigagent.AgentMessage) *pigagent.AssistantMessage {

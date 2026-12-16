@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">`
+const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">`
 
 // ChecklistItem is one row in an interactive checklist widget.
 type ChecklistItem struct {
@@ -48,13 +48,12 @@ Rules:
 
 // RenderWidget wraps raw model output for presetID into a CSP-sandboxed standalone HTML page.
 func RenderWidget(presetID, rawOutput string, dark bool) string {
-	clean := stripCodeFence(strings.TrimSpace(rawOutput))
-	switch presetID {
-	case "magic-checklist":
+	clean := StripCodeFence(rawOutput)
+	// Custom recipes may answer in either JSON form, whatever their preset.
+	if presetID != "magic-diagram" {
 		if doc, ok := renderChecklist(clean, dark); ok {
 			return doc
 		}
-	case "magic-table":
 		if doc, ok := renderTable(clean, dark); ok {
 			return doc
 		}
@@ -171,6 +170,10 @@ draw();
 	return wrapSandboxHTML(body, dark), true
 }
 
+// wrapSandboxHTML returns a page that shows fragment in a sandboxed iframe. CSP
+// alone does not stop a page from navigating away with the user's text in the
+// URL. The iframe can't navigate the page, and the page's CSP gives the iframe
+// nowhere else to go.
 func wrapSandboxHTML(fragment string, dark bool) string {
 	bg, surface, text, muted, border, accent, accentText :=
 		"#fcfbf9", "#ffffff", "#33332f", "#72726a", "#deded5", "#bd481b", "#ffffff"
@@ -181,7 +184,7 @@ func wrapSandboxHTML(fragment string, dark bool) string {
 	if fragment == "" {
 		fragment = `<p class="muted">` + html.EscapeString("No widget output yet.") + `</p>`
 	}
-	return `<!doctype html>
+	widget := `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -230,9 +233,25 @@ svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
 ` + fragment + `
 </body>
 </html>`
+	return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+` + cspMeta + `
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: ` + bg + `; }
+iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<iframe sandbox="allow-scripts" allow="clipboard-write" srcdoc="` + html.EscapeString(widget) + `"></iframe>
+</body>
+</html>`
 }
 
-func stripCodeFence(s string) string {
+// StripCodeFence returns s without the Markdown code fence around it, if any.
+func StripCodeFence(s string) string {
+	s = strings.TrimSpace(s)
 	if !strings.HasPrefix(s, "```") {
 		return s
 	}

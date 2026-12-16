@@ -88,3 +88,15 @@ func TestRunnerMultiTurnToolLoop(t *testing.T) {
 		t.Fatalf("expected callbacks, deltas=%d steps=%d", len(deltas), len(stepCounts))
 	}
 }
+
+func TestRunnerRejectsAnEmptyResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>Log in to the network</html>"))
+	}))
+	defer srv.Close()
+	out, err := NewRunner().Run(context.Background(), Request{BaseURL: srv.URL, APIKey: "k", UserText: "hi"}, Callbacks{})
+	if err == nil {
+		t.Fatalf("Run = %+v, want an error", out)
+	}
+}

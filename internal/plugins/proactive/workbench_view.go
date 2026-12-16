@@ -1,9 +1,10 @@
 package proactive
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -204,7 +205,7 @@ func (p *Plugin) runView(c *ui.Context) {
 					c.Key("wb-input-area")
 					native.TextBox(c, &p.inputText, native.TextBoxOptions{Multiline: true}).
 						FillWidth().MinHeight(110).MaxHeight(200).
-						Placeholder("Select text anywhere with ⌥T, or paste a meeting note, URL, JSON, tasks, or draft here…")
+						Placeholder("Select text anywhere with " + p.hotkeyHint() + ", or paste a meeting note, URL, JSON, tasks, or draft here…")
 				})
 
 				// Empty-state Live Demos OR Proactive Action Cards
@@ -588,7 +589,7 @@ func (p *Plugin) recipesView(c *ui.Context) {
 						Category:   "Custom",
 						Icon:       "sparkles",
 						Kind:       proactive.ActionAI,
-						OutputMode: proactive.OutputShow,
+						OutputMode: proactive.OutputReplace,
 					}
 				})
 			})
@@ -637,9 +638,6 @@ func (p *Plugin) recipesView(c *ui.Context) {
 										ui.Text(c, a.Description).FontSize(11.5).TextColor(pal.Muted).SingleLine()
 									}
 								})
-								if a.Shortcut > 0 {
-									ui.Text(c, fmt.Sprintf("⌘%d", a.Shortcut)).FontSize(11).TextColor(pal.Faint)
-								}
 							})
 						})
 					}
@@ -750,7 +748,7 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 		native.Checkbox(c, &d.Pinned, "Pinned in Featured & Spotlight")
 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, "Boost in apps (comma-separated, e.g. Slack, Mail)").FontSize(12.5).FontWeight(500).TextColor(pal.Muted)
+			ui.Text(c, "List first in apps (comma-separated, e.g. Slack, Mail)").FontSize(12.5).FontWeight(500).TextColor(pal.Muted)
 			c.Key("ed:boost")
 			native.TextBox(c, &p.editAppBoost, native.TextBoxOptions{}).FillWidth()
 		})
@@ -766,7 +764,6 @@ func (p *Plugin) renderRecipeEditor(c *ui.Context, pal native.Palette) {
 				cp.ID = fmt.Sprintf("custom-%d", time.Now().UnixMilli())
 				cp.PresetID = ""
 				cp.Name += " Copy"
-				cp.Shortcut = 0
 				*d = cp
 				p.editIsNew = true
 			})
@@ -859,9 +856,13 @@ func (p *Plugin) historyView(c *ui.Context) {
 			qBox.OnChange(p.reloadHistory)
 
 			c.Key("hist:filter")
-			filterOpts := p.historyActionNames()
-			fSel := ui.Select(c, &p.histFilter, filterOpts).Height(32)
-			fSel.OnChange(p.reloadHistory)
+			labels, ids := p.historyFilters()
+			label := labels[max(0, slices.Index(ids, p.histFilter))]
+			fSel := ui.Select(c, &label, labels).Height(32)
+			fSel.OnChange(func() {
+				p.histFilter = ids[max(0, slices.Index(labels, label))]
+				p.reloadHistory()
+			})
 
 			c.Key("hist:star")
 			native.Choice(c, "Starred", p.histStarred, func() {
@@ -944,17 +945,27 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 	})
 }
 
-func (p *Plugin) historyActionNames() []string {
-	seen := map[string]bool{"All": true}
-	out := []string{"All"}
-	for _, a := range p.actions {
-		if !seen[a.Name] {
-			seen[a.Name] = true
-			out = append(out, a.Name)
+// historyFilters returns the labels of the history filter and the action ID
+// behind each, starting with "All". An action goes by its name of today.
+func (p *Plugin) historyFilters() (labels, ids []string) {
+	actions := slices.Clone(p.histActions)
+	for i, h := range actions {
+		if a, ok := p.findAction(h.ID); ok {
+			actions[i].Name = a.Name
 		}
 	}
-	sort.Strings(out[1:])
-	return out
+	slices.SortFunc(actions, func(a, b store.HistoryAction) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
+	labels, ids = []string{"All"}, []string{""}
+	for _, a := range actions {
+		label := a.Name
+		for n := 2; slices.Contains(labels, label); n++ {
+			label = fmt.Sprintf("%s (%d)", a.Name, n)
+		}
+		labels, ids = append(labels, label), append(ids, a.ID)
+	}
+	return labels, ids
 }
 
 func previewLine(s string, max int) string {

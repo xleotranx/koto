@@ -227,13 +227,16 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	inst.spotErr = "old error"
 	inst.spotHasCal = true
 	inst.spotHistory = []llm.Message{{Role: "user", Content: "stale"}}
-	inst.spotReplaced = true
+	inst.spotApplied = "still in the app"
 	inst.executeSpotlightSuggestion(inst.spotSuggestions[0])
 	if !strings.Contains(inst.spotOutput, "\n  \"a\": 1") {
 		t.Fatalf("expected formatted JSON, got %q", inst.spotOutput)
 	}
-	if inst.spotErr != "" || inst.spotHasCal || inst.spotHistory != nil || inst.spotReplaced {
-		t.Fatalf("local suggestion kept stale outcome: err=%q hasCal=%v history=%v replaced=%v", inst.spotErr, inst.spotHasCal, inst.spotHistory, inst.spotReplaced)
+	if inst.spotErr != "" || inst.spotHasCal || inst.spotHistory != nil {
+		t.Fatalf("local suggestion kept stale outcome: err=%q hasCal=%v history=%v", inst.spotErr, inst.spotHasCal, inst.spotHistory)
+	}
+	if inst.spotApplied != "still in the app" {
+		t.Fatal("a new result must not forget what Undo takes back")
 	}
 
 	// 5. Smoke-render all views (empty demos + active suggestions + recipes + history + settings)
@@ -265,4 +268,15 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	inst.activeTab = tabHistory
 	ttHist := ui.NewTester(inst.workbenchView, 1000, 700)
 	ttHist.Frame()
+}
+
+func TestAllowedURLsSkipModelWrittenPrompts(t *testing.T) {
+	p := &Plugin{actions: []proactive.Action{{ID: "recipe"}}}
+	const text, prompt = "read https://a.example/", "use https://b.example/"
+	if got := p.allowedURLs(proactive.Action{ID: "recipe", Prompt: prompt}, text); len(got) != 2 {
+		t.Errorf("saved recipe: got %q, want both URLs", got)
+	}
+	if got := p.allowedURLs(proactive.Action{ID: "proposed-x", Prompt: prompt}, text); len(got) != 1 || got[0] != "https://a.example/" {
+		t.Errorf("proposed action: got %q, want only the URL in the text", got)
+	}
 }

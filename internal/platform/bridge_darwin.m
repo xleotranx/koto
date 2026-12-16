@@ -5,6 +5,7 @@
 #import <Carbon/Carbon.h>
 
 #include "bridge_darwin.h"
+#include "clipboard_darwin.h"
 
 #include <dlfcn.h>
 #include <math.h>
@@ -273,51 +274,8 @@ static void send_cmd_c(void) {
 
 static char *capture_via_clipboard_fallback(void) {
     @autoreleasepool {
-        NSPasteboard *pb = [NSPasteboard generalPasteboard];
-        NSMutableArray<NSPasteboardItem *> *saved = [NSMutableArray array];
-        size_t backup_bytes = 0;
-        const size_t kMaxSingleRepBytes = 2u * 1024u * 1024u;
-        const size_t kMaxTotalBackupBytes = 4u * 1024u * 1024u;
-        for (NSPasteboardItem *item in [pb pasteboardItems]) {
-            NSPasteboardItem *copy = [[NSPasteboardItem alloc] init];
-            for (NSPasteboardType type in item.types) {
-                NSData *data = [item dataForType:type];
-                if (!data) continue;
-                bool is_text_like = [type isEqualToString:NSPasteboardTypeString] ||
-                                    [type isEqualToString:NSPasteboardTypeRTF] ||
-                                    [type isEqualToString:NSPasteboardTypeHTML] ||
-                                    [type isEqualToString:NSPasteboardTypeURL];
-                if (!is_text_like &&
-                    (data.length > kMaxSingleRepBytes || backup_bytes + data.length > kMaxTotalBackupBytes)) {
-                    continue;
-                }
-                backup_bytes += data.length;
-                [copy setData:data forType:type];
-            }
-            if (copy.types.count > 0) [saved addObject:copy];
-        }
-        NSInteger before = pb.changeCount;
-        send_cmd_c();
-
-        static const useconds_t k_poll_us[] = {
-            1000, 1000, 2000, 3000, 4000, 5000, 8000, 10000, 12000, 14000
-        };
-        bool changed = false;
-        for (size_t i = 0; i < sizeof k_poll_us / sizeof k_poll_us[0]; i++) {
-            usleep(k_poll_us[i]);
-            if (pb.changeCount != before) {
-                changed = true;
-                break;
-            }
-        }
-        char *captured = NULL;
-        if (changed) {
-            NSString *fresh = [pb stringForType:NSPasteboardTypeString];
-            if (fresh) captured = trim_utf8_dup(fresh.UTF8String);
-            [pb clearContents];
-            if (saved.count > 0) [pb writeObjects:saved];
-        }
-        return captured;
+        NSString *text = koto_copy_via_pasteboard(NSPasteboard.generalPasteboard, ^{ send_cmd_c(); });
+        return trim_utf8_dup(text.UTF8String);
     }
 }
 

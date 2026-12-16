@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -95,16 +96,24 @@ func Endpoint(baseURL string) string {
 	return u + "/chat/completions"
 }
 
-func isLocalURL(raw string) bool {
-	return strings.Contains(raw, "://localhost") ||
-		strings.Contains(raw, "://127.0.0.1") ||
-		strings.Contains(raw, "://[::1]")
+// IsLocalURL reports whether raw points at this machine, where a provider
+// such as Ollama needs no API key.
+func IsLocalURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // Stream sends req and calls onDelta for each streamed token chunk.
 func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) (string, int, error) {
 	endpoint := Endpoint(req.BaseURL)
-	if strings.TrimSpace(req.APIKey) == "" && !isLocalURL(endpoint) {
+	if strings.TrimSpace(req.APIKey) == "" && !IsLocalURL(endpoint) {
 		return "", 0, ErrMissingKey
 	}
 	model := strings.TrimSpace(req.Model)
@@ -179,16 +188,17 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 		if single.Error != nil && single.Error.Message != "" {
 			return "", 0, errors.New(single.Error.Message)
 		}
-		if len(single.Choices) > 0 {
-			content := single.Choices[0].Message.Content
-			if content == "" {
-				content = single.Choices[0].Delta.Content
-			}
-			if content != "" {
-				out.WriteString(content)
-				if onDelta != nil {
-					onDelta(content)
-				}
+		if len(single.Choices) == 0 {
+			return "", 0, unexpectedResponse(ct)
+		}
+		content := single.Choices[0].Message.Content
+		if content == "" {
+			content = single.Choices[0].Delta.Content
+		}
+		if content != "" {
+			out.WriteString(content)
+			if onDelta != nil {
+				onDelta(content)
 			}
 		}
 		return out.String(), int(time.Since(start).Milliseconds()), nil
@@ -196,6 +206,7 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	streamed := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, ":") {
@@ -204,6 +215,7 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
+		streamed = true
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			break
@@ -234,7 +246,19 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 	if ctx.Err() != nil {
 		return out.String(), int(time.Since(start).Milliseconds()), ctx.Err()
 	}
+	if !streamed {
+		return "", 0, unexpectedResponse(ct)
+	}
 	return out.String(), int(time.Since(start).Milliseconds()), nil
+}
+
+// unexpectedResponse explains a successful reply that is no chat completion,
+// as a captive portal, a proxy or a wrong base URL sends.
+func unexpectedResponse(contentType string) error {
+	if contentType == "" {
+		contentType = "no content type"
+	}
+	return fmt.Errorf("unexpected response (%s) instead of a chat completion: check the base URL and your network", contentType)
 }
 
 // TestConnection performs a minimal request to verify credentials and model access.

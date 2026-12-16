@@ -41,7 +41,8 @@ func Open(path string) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		path = ":memory:"
 	}
-	db, err := sql.Open("sqlite", path)
+	// Each pooled connection needs these, so they go in the DSN.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("store open: %w", err)
 	}
@@ -65,15 +66,8 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) init() error {
-	pragmas := []string{
-		`PRAGMA busy_timeout = 5000`,
-		`PRAGMA foreign_keys = ON`,
-		`PRAGMA journal_mode = WAL`,
-	}
-	for _, p := range pragmas {
-		if _, err := s.db.Exec(p); err != nil {
-			return fmt.Errorf("store pragma %s: %w", p, err)
-		}
+	if _, err := s.db.Exec(`PRAGMA journal_mode = WAL`); err != nil {
+		return fmt.Errorf("store journal mode: %w", err)
 	}
 
 	var version int
@@ -190,7 +184,7 @@ func (s *Store) SeedPresets(presets []proactive.Action) error {
 func (s *Store) ListActions() ([]proactive.Action, error) {
 	rows, err := s.db.Query(`
 		SELECT id, preset_id, name, description, category, icon, kind, prompt,
-		       output_mode, pinned, shortcut,
+		       output_mode, pinned,
 		       model_override, app_boost, usage_count, last_used_at
 		FROM actions
 		ORDER BY sort_order ASC, name ASC`)
@@ -210,7 +204,7 @@ func (s *Store) ListActions() ([]proactive.Action, error) {
 		)
 		if err := rows.Scan(
 			&a.ID, &a.PresetID, &a.Name, &a.Description, &a.Category, &a.Icon, &kind, &a.Prompt,
-			&outputMode, &pinned, &a.Shortcut,
+			&outputMode, &pinned,
 			&a.ModelOverride, &appBoostRaw, &a.UsageCount, &a.LastUsedAt,
 		); err != nil {
 			return nil, err
@@ -267,9 +261,9 @@ func (s *Store) upsertAction(a proactive.Action, order int) error {
 	_, err = s.db.Exec(`
 		INSERT INTO actions (
 			id, preset_id, sort_order, name, description, category, icon, kind, prompt,
-			output_mode, pinned, shortcut,
+			output_mode, pinned,
 			model_override, app_boost, usage_count, last_used_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			preset_id = excluded.preset_id,
 			name = excluded.name,
@@ -280,11 +274,10 @@ func (s *Store) upsertAction(a proactive.Action, order int) error {
 			prompt = excluded.prompt,
 			output_mode = excluded.output_mode,
 			pinned = excluded.pinned,
-			shortcut = excluded.shortcut,
 			model_override = excluded.model_override,
 			app_boost = excluded.app_boost`,
 		a.ID, a.PresetID, order, a.Name, a.Description, a.Category, a.Icon, string(a.Kind), a.Prompt,
-		string(a.OutputMode), boolInt(a.Pinned), a.Shortcut,
+		string(a.OutputMode), boolInt(a.Pinned),
 		a.ModelOverride, string(boostBytes), a.UsageCount, a.LastUsedAt,
 	)
 	return err
@@ -336,8 +329,8 @@ func (s *Store) AddHistory(e HistoryEntry) error {
 	return nil
 }
 
-// SearchHistory queries history entries with optional FTS5 query, action filter, and starred filter.
-func (s *Store) SearchHistory(query, actionFilter string, starredOnly bool, limit int) ([]HistoryEntry, error) {
+// SearchHistory queries history entries with optional FTS5 query, action ID, and starred filter.
+func (s *Store) SearchHistory(query, actionID string, starredOnly bool, limit int) ([]HistoryEntry, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -355,9 +348,9 @@ func (s *Store) SearchHistory(query, actionFilter string, starredOnly bool, limi
 			args = append(args, ftsQuery)
 		}
 	}
-	if actionFilter != "" && actionFilter != "All" {
-		where = append(where, `h.action_name = ?`)
-		args = append(args, actionFilter)
+	if actionID != "" {
+		where = append(where, `h.action_id = ?`)
+		args = append(args, actionID)
 	}
 	if starredOnly {
 		where = append(where, `h.starred = 1`)
@@ -393,6 +386,36 @@ func (s *Store) SearchHistory(query, actionFilter string, starredOnly bool, limi
 		e.Kind = proactive.ActionKind(kind)
 		e.Starred = starred != 0
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// HistoryAction is an action with entries in the history.
+type HistoryAction struct {
+	ID   string
+	Name string // as of its latest run
+}
+
+// HistoryActions returns the actions the history holds entries of.
+func (s *Store) HistoryActions() ([]HistoryAction, error) {
+	rows, err := s.db.Query(`
+		SELECT action_id, action_name, MAX(created_at) FROM history
+		WHERE action_id != '' GROUP BY action_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []HistoryAction
+	for rows.Next() {
+		var (
+			a      HistoryAction
+			latest int64
+		)
+		if err := rows.Scan(&a.ID, &a.Name, &latest); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
 	}
 	return out, rows.Err()
 }

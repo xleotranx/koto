@@ -251,10 +251,21 @@ end run`
 }
 
 func (b *darwinBridge) OpenPath(path string, line int) error {
+	path, err := resolvePath(path)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command("open", path)
 	if line > 0 {
 		if codePath, err := exec.LookPath("code"); err == nil {
-			return exec.Command(codePath, "--goto", fmt.Sprintf("%s:%d", path, line)).Start()
+			cmd = exec.Command(codePath, "--goto", fmt.Sprintf("%s:%d", path, line))
 		}
 	}
-	return exec.Command("open", path).Start()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return errors.New(msg)
+		}
+		return err
+	}
+	return nil
 }

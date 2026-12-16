@@ -46,6 +46,7 @@ linters:
             - "$gostd"
             - "github.com/Pi-in-Go/PiG"
             - "koto/internal/contract"
+            - "koto/internal/llm"
             - "koto/internal/magicink"
         platform:
           files: ["**/internal/platform/**/*.go", "!$test"]

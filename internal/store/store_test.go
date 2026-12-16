@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 
 	"koto/internal/contract/proactive"
@@ -23,7 +25,6 @@ func TestStoreActionsAndHistoryFTS(t *testing.T) {
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputReplace,
 			Pinned:      true,
-			Shortcut:    6,
 			AppBoost:    []string{"Slack", "Mail"},
 		},
 		{
@@ -35,7 +36,6 @@ func TestStoreActionsAndHistoryFTS(t *testing.T) {
 			Kind:        proactive.ActionMagicInk,
 			OutputMode:  proactive.OutputShow,
 			Pinned:      true,
-			Shortcut:    1,
 		},
 	}
 	if err := s.SeedPresets(presets); err != nil {
@@ -107,5 +107,62 @@ func TestStoreActionsAndHistoryFTS(t *testing.T) {
 	hits, _ = s.SearchHistory("", "", false, 20)
 	if len(hits) != 1 || hits[0].ID != "h1" {
 		t.Fatalf("expected starred h1 to survive ClearHistory(false), got %+v", hits)
+	}
+}
+
+func TestHistoryFiltersByActionAfterRename(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "koto.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i, e := range []HistoryEntry{
+		{ActionID: "rewrite", ActionName: "Old Name"},
+		{ActionID: "rewrite", ActionName: "New Name"},
+		{ActionID: "local-json-format", ActionName: "Format JSON"},
+	} {
+		e.ID, e.CreatedAt = string(rune('a'+i)), int64(i+1)
+		if err := s.AddHistory(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := map[string]string{}
+	actions, err := s.HistoryActions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range actions {
+		names[a.ID] = a.Name
+	}
+	if len(names) != 2 || names["rewrite"] != "New Name" || names["local-json-format"] != "Format JSON" {
+		t.Fatalf("HistoryActions = %v", names)
+	}
+	if hits, err := s.SearchHistory("", "rewrite", false, 10); err != nil || len(hits) != 2 {
+		t.Fatalf("filtered history = %+v, %v, want both entries", hits, err)
+	}
+}
+
+func TestEveryConnectionWaitsForLocks(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "koto.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := range 2 {
+		conn, err := s.db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		var timeout, keys int
+		if err := conn.QueryRowContext(context.Background(), `PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.QueryRowContext(context.Background(), `PRAGMA foreign_keys`).Scan(&keys); err != nil {
+			t.Fatal(err)
+		}
+		if timeout != 5000 || keys != 1 {
+			t.Errorf("connection %d: busy_timeout = %d, foreign_keys = %d", i, timeout, keys)
+		}
 	}
 }
