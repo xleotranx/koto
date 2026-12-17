@@ -1,10 +1,15 @@
 package proactive
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"time"
 
+	"koto/internal/contract/proactive"
 	"koto/internal/llm"
 
+	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 
 	"github.com/egoist/mygo"
@@ -12,7 +17,7 @@ import (
 )
 
 const (
-	settingsGap   = 24
+	settingsGap   = 20
 	fieldGap      = 8
 	controlHeight = 30
 )
@@ -28,20 +33,453 @@ func settingsSwitch(c *ui.Context, pal native.Palette, on *bool, label string, c
 	})
 }
 
-func settingsPermissionRow(c *ui.Context, pal native.Palette, name, tip string, granted bool, grantLabel string, on func()) {
-	ui.Row(c).FillWidth().Height(controlHeight).AlignItems(ui.Center).Gap(fieldGap).Children(func() {
-		status, col := "Missing", pal.Warning
-		if granted {
-			status, col = "Granted", pal.GreenBadge
+func settingsPermissionRow(c *ui.Context, pal native.Palette, key, name, desc string, granted bool, btnLabel string, on func()) {
+	status, col := "Not granted", pal.Warning
+	variant := native.ButtonPrimary
+	if granted {
+		status, col = "Granted", pal.GreenBadge
+		variant = native.ButtonSecondary
+	}
+	ui.Row(c.Key(key)).FillWidth().Padding(10, 12).Radius(10).Gap(10).AlignItems(ui.Center).
+		Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+		ui.Column(c).Width(0).Grow(1).Gap(2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(pal.Text)
+				ui.Box(c).Padding(2, 7).Radius(6).Background(col.Alpha(0.14)).Children(func() {
+					ui.Text(c, status).FontSize(11).FontWeight(600).TextColor(col)
+				})
+			})
+			ui.Text(c, desc).FontSize(12).TextColor(pal.Muted)
+		})
+		c.Key(key + ":btn")
+		native.Button(c, btnLabel, variant).Height(28).OnClick(on)
+	})
+}
+
+func (p *Plugin) moveAction(idx, delta int) {
+	next := idx + delta
+	if idx < 0 || idx >= len(p.actions) || next < 0 || next >= len(p.actions) {
+		return
+	}
+	ids := make([]string, len(p.actions))
+	for i, a := range p.actions {
+		ids[i] = a.ID
+	}
+	ids[idx], ids[next] = ids[next], ids[idx]
+	if err := p.db.ReorderActions(ids); err != nil {
+		p.host.Toast(ui.Toast{Title: "Couldn't reorder actions", Description: err.Error(), Type: native.ToastError})
+		return
+	}
+	p.reloadActions()
+}
+
+func (p *Plugin) actionDefaultPicker(c *ui.Context, pal native.Palette, key, label string, setting *kernel.Setting[string]) {
+	ui.Column(c).Width(0).Grow(1).Gap(fieldGap).Children(func() {
+		settingsLabel(c, pal, label)
+		names := make([]string, 0, len(p.actions))
+		curID := ""
+		if setting != nil {
+			curID = setting.Get()
 		}
-		ui.Text(c, name).FontSize(13).TextColor(pal.Text).Tooltip(tip).Width(140).SingleLine()
-		ui.Text(c, status).FontSize(12).FontWeight(500).TextColor(col)
-		ui.Spacer(c)
-		if !granted {
-			b := native.Button(c, "", native.ButtonSecondary).Label(grantLabel).Tooltip(grantLabel + "…").Width(controlHeight).Height(controlHeight).Padding(0).Center().Shrink(0)
-			b.Children(func() { ui.Icon(c, iconCheck()).Width(15).Height(15).TextColor(pal.Text) })
-			b.OnClick(on)
+		curName := ""
+		for _, a := range p.actions {
+			names = append(names, a.Name)
+			if a.ID == curID {
+				curName = a.Name
+			}
 		}
+		if curName == "" && len(names) > 0 {
+			curName = names[0]
+		}
+		if len(names) > 0 {
+			c.Key(key)
+			sel := ui.Select(c, &curName, names).FillWidth().Height(controlHeight)
+			sel.OnChange(func() {
+				for _, a := range p.actions {
+					if a.Name == curName && setting != nil {
+						_ = setting.Set(a.ID)
+						break
+					}
+				}
+			})
+		}
+	})
+}
+
+func (p *Plugin) settingsActionsView(c *ui.Context) {
+	pal := native.PaletteFor(c)
+
+	ui.Column(c).FillWidth().Gap(settingsGap).Children(func() {
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			p.actionDefaultPicker(c, pal, "set:def-ro", "Default (read-only)", p.setDefaultReadOnly)
+			p.actionDefaultPicker(c, pal, "set:def-rw", "Default (editable)", p.setDefaultEditable)
+		})
+
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.Column(c).Width(0).Grow(1).Gap(fieldGap).Children(func() {
+				settingsLabel(c, pal, "Translate Language A")
+				c.Key("set:lang-a")
+				box := native.TextBox(c, &p.langADraft, native.TextBoxOptions{}).FillWidth().Height(controlHeight).Placeholder("English")
+				box.OnChange(func() {
+					if p.setLangA != nil {
+						_ = p.setLangA.Set(strings.TrimSpace(p.langADraft))
+					}
+				})
+			})
+			ui.Column(c).Width(0).Grow(1).Gap(fieldGap).Children(func() {
+				settingsLabel(c, pal, "Translate Language B")
+				c.Key("set:lang-b")
+				box := native.TextBox(c, &p.langBDraft, native.TextBoxOptions{}).FillWidth().Height(controlHeight).Placeholder("Vietnamese")
+				box.OnChange(func() {
+					if p.setLangB != nil {
+						_ = p.setLangB.Set(strings.TrimSpace(p.langBDraft))
+					}
+				})
+			})
+		})
+
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Gap(2).Width(0).Grow(1).Children(func() {
+					ui.Text(c, "Quick Menu").FontSize(13).FontWeight(600).TextColor(pal.Text)
+					ui.Text(c, "Check actions to show in the ▾ dropdown and reorder them.").FontSize(12).TextColor(pal.Muted)
+				})
+				c.Key("act:new")
+				btn := native.Button(c, "New", native.ButtonSecondary).Height(28)
+				btn.OnClick(func() {
+					p.editing = true
+					p.editIsNew = true
+					p.editErr = ""
+					p.liveTestOut = ""
+					p.liveTestErr = ""
+					p.editDraft = proactive.Action{
+						ID:         fmt.Sprintf("custom-%d", time.Now().UnixMilli()),
+						Name:       "New Action",
+						Category:   "Custom",
+						Icon:       "sparkles",
+						Kind:       proactive.ActionAI,
+						OutputMode: proactive.OutputReplace,
+						Pinned:     true,
+					}
+				})
+			})
+
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				for i, a := range p.actions {
+					idx := i
+					aCopy := a
+					selected := p.editing && !p.editIsNew && p.editDraft.ID == a.ID
+					c.Key("actrow:" + a.ID)
+					rowBg := pal.DetailBg
+					if selected {
+						rowBg = pal.Selected
+					}
+					ui.Row(c).FillWidth().Height(36).Padding(0, 8).Radius(8).Gap(8).AlignItems(ui.Center).
+						Background(rowBg).Border(1, pal.Hairline).Children(func() {
+						pinned := aCopy.Pinned
+						c.Key("actpin:" + a.ID)
+						cb := native.Checkbox(c, &pinned, "").Tooltip("Show in quick dropdown")
+						cb.OnChange(func() {
+							aCopy.Pinned = pinned
+							if err := p.db.SaveAction(aCopy); err != nil {
+								p.host.Toast(ui.Toast{Title: "Couldn't update action", Description: err.Error(), Type: native.ToastError})
+								return
+							}
+							p.reloadActions()
+							if p.editing && p.editDraft.ID == aCopy.ID {
+								p.editDraft.Pinned = pinned
+							}
+						})
+
+						c.Key("actedit:" + a.ID)
+						editBtn := ui.ButtonBase(c).Label(a.Name).Height(30).Width(0).Grow(1).Padding(0, 4).Cursor(ui.CursorPointer)
+						editBtn.OnClick(func() {
+							p.editing = true
+							p.editIsNew = false
+							p.editDraft = aCopy
+							p.editErr = ""
+							p.liveTestOut = ""
+							p.liveTestErr = ""
+						})
+						editBtn.Children(func() {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, actionIcon(a.Icon)).Width(14).Height(14).TextColor(pal.Orange)
+								ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
+								if a.Description != "" {
+									ui.Text(c, a.Category).FontSize(11.5).TextColor(pal.Muted).SingleLine()
+								}
+							})
+						})
+
+						c.Key("actup:" + a.ID)
+						up := iconButton(c, pal, "Move up", iconUp(), native.ButtonGhost, func() { p.moveAction(idx, -1) })
+						up.Disabled(idx == 0)
+						c.Key("actdn:" + a.ID)
+						dn := iconButton(c, pal, "Move down", iconDown(), native.ButtonGhost, func() { p.moveAction(idx, 1) })
+						dn.Disabled(idx == len(p.actions)-1)
+					})
+				}
+			})
+
+			p.renderActionEditorDialog(c, pal)
+		})
+	})
+}
+
+func (p *Plugin) renderActionEditorDialog(c *ui.Context, pal native.Palette) {
+	d := &p.editDraft
+	title := "Edit Action"
+	if p.editIsNew {
+		title = "New Action"
+	}
+	native.Dialog(c, &p.editing, 540, title, func() {
+		ui.Scroll(c.Key("ed-scroll")).FillWidth().MaxHeight(560).Children(func() {
+			ui.Column(c).FillWidth().Padding(18, 20).Gap(12).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(pal.Text)
+					ui.Spacer(c)
+					if d.PresetID != "" && !p.editIsNew {
+						c.Key("ed:reset")
+						iconButton(c, pal, "Reset to default", iconUndo(), native.ButtonGhost, func() {
+							for _, def := range DefaultActions() {
+								if def.PresetID == d.PresetID {
+									*d = def
+									_ = p.db.ResetPreset(def)
+									p.reloadActions()
+									p.host.Toast(ui.Toast{Title: "Preset restored", Type: native.ToastInfo})
+									break
+								}
+							}
+						})
+					}
+					if d.PresetID == "" && !p.editIsNew {
+						c.Key("ed:delete")
+						iconButton(c, pal, "Delete", iconTrash(), native.ButtonGhost, func() {
+							_ = p.db.DeleteAction(d.ID)
+							p.editing = false
+							p.reloadActions()
+						})
+					}
+					c.Key("ed:close")
+					iconButton(c, pal, "Close editor", iconClose(), native.ButtonGhost, func() { p.editing = false })
+				})
+
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					settingsLabel(c, pal, "Name")
+					c.Key("ed:name")
+					native.TextBox(c, &d.Name, native.TextBoxOptions{}).FillWidth().Height(controlHeight)
+				})
+
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					settingsLabel(c, pal, "Description")
+					c.Key("ed:desc")
+					native.TextBox(c, &d.Description, native.TextBoxOptions{}).FillWidth().Height(controlHeight)
+				})
+
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					ui.Column(c).Width(0).Grow(1).Gap(6).Children(func() {
+						settingsLabel(c, pal, "Kind")
+						kindStr := string(d.Kind)
+						c.Key("ed:kind")
+						sel := ui.Select(c, &kindStr, []string{string(proactive.ActionAI), string(proactive.ActionMagicInk), string(proactive.ActionOS), string(proactive.ActionAgent)}).FillWidth().Height(controlHeight)
+						sel.OnChange(func() { d.Kind = proactive.ActionKind(kindStr) })
+					})
+					ui.Column(c).Width(0).Grow(1).Gap(6).Children(func() {
+						settingsLabel(c, pal, "Output")
+						modeStr := string(d.OutputMode)
+						c.Key("ed:mode")
+						sel := ui.Select(c, &modeStr, []string{string(proactive.OutputShow), string(proactive.OutputReplace), string(proactive.OutputCopy)}).FillWidth().Height(controlHeight)
+						sel.OnChange(func() { d.OutputMode = proactive.OutputMode(modeStr) })
+					})
+				})
+
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					settingsLabel(c, pal, "Prompt").Tooltip("{{app}}, {{today}}, {{lang_a}}, {{lang_b}}")
+					c.Key("ed:prompt")
+					native.TextBox(c, &d.Prompt, native.TextBoxOptions{Multiline: true}).FillWidth().MinHeight(96).Placeholder("Use {{app}}, {{today}}, {{lang_a}}, {{lang_b}}")
+				})
+
+				c.Key("ed:pinned")
+				native.Checkbox(c, &d.Pinned, "Show in quick dropdown")
+
+				if p.editErr != "" {
+					ui.Text(c, p.editErr).FontSize(12.5).TextColor(pal.Danger)
+				}
+
+				ui.Row(c).FillWidth().Gap(8).Children(func() {
+					c.Key("ed:dup")
+					iconButton(c, pal, "Duplicate", iconCopy(), native.ButtonSecondary, func() {
+						cp := *d
+						cp.ID = fmt.Sprintf("custom-%d", time.Now().UnixMilli())
+						cp.PresetID = ""
+						cp.Name += " Copy"
+						*d = cp
+						p.editIsNew = true
+					})
+					ui.Spacer(c)
+					c.Key("ed:cancel")
+					native.Button(c, "Cancel", native.ButtonSecondary).Height(controlHeight).OnClick(func() {
+						p.editing = false
+					})
+					c.Key("ed:save")
+					native.Button(c, "Save", native.ButtonPrimary).Height(controlHeight).OnClick(func() {
+						if strings.TrimSpace(d.Name) == "" {
+							p.editErr = "Name is required."
+							return
+						}
+						if err := p.db.SaveAction(*d); err != nil {
+							p.editErr = err.Error()
+							return
+						}
+						p.editErr = ""
+						p.editIsNew = false
+						p.editing = false
+						p.reloadActions()
+						p.host.Toast(ui.Toast{Title: "Saved action", Description: d.Name, Type: native.ToastSuccess})
+					})
+				})
+
+				ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					c.Key("ed:test-in")
+					native.TextBox(c, &p.liveTestInput, native.TextBoxOptions{}).Width(0).Grow(1).Height(controlHeight).Placeholder("Test with sample text…")
+					c.Key("ed:test")
+					lbl := "Test"
+					if p.liveTestRun {
+						lbl = "Testing…"
+					}
+					btn := native.Button(c, lbl, native.ButtonSecondary).Height(controlHeight)
+					btn.Disabled(p.liveTestRun)
+					btn.OnClick(p.runActionLiveTest)
+				})
+				if p.liveTestErr != "" {
+					ui.Text(c, p.liveTestErr).FontSize(12).TextColor(pal.Danger)
+				} else if p.liveTestOut != "" {
+					ui.Text(c, p.liveTestOut).FontSize(12.5).TextColor(pal.Text)
+				}
+			})
+		})
+	})
+}
+
+func (p *Plugin) runActionLiveTest() {
+	sample := strings.TrimSpace(p.liveTestInput)
+	if sample == "" {
+		sample = "Please send me the Q4 numbers by tomorrow 3pm so we can review."
+	}
+	p.liveTestRun = true
+	p.liveTestOut = ""
+	p.liveTestErr = ""
+	draft := p.editDraft
+	langA, langB := "English", "Vietnamese"
+	if p.setLangA != nil {
+		langA = p.setLangA.Get()
+	}
+	if p.setLangB != nil {
+		langB = p.setLangB.Get()
+	}
+	sysPrompt := BuildSystemPromptWithLangs(draft, "Koto", time.Now().Format("2006-01-02"), langA, langB)
+	baseURL := p.setBaseURL.Get()
+	model := p.setModel.Get()
+	apiKey := p.effectiveAPIKey()
+	client := p.llmClient
+	kernel.Go(p.ctx, &p.liveTestTask, func(ctx context.Context) (string, error) {
+		out, _, err := client.Stream(ctx, BuildLLMReq(baseURL, apiKey, model, BuildMessages(sysPrompt, sample, nil)), nil)
+		return out, err
+	}, func(out string, err error) {
+		p.liveTestRun = false
+		if err != nil {
+			p.liveTestErr = friendlyLLMError(err)
+			return
+		}
+		p.liveTestOut = out
+	})
+}
+
+func (p *Plugin) settingsTriggerView(c *ui.Context) {
+	pal := native.PaletteFor(c)
+
+	ui.Column(c).FillWidth().Gap(settingsGap).Children(func() {
+		if p.bridge.SupportsNative() {
+			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Text(c, "macOS Permissions").FontSize(13).FontWeight(600).TextColor(pal.Text)
+					ui.Text(c, "System Settings → Privacy & Security → Accessibility").FontSize(12).TextColor(pal.Muted)
+				})
+				settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
+					p.bridge.AccessibilityTrusted(), "Open System Settings", p.bridge.RequestAccessibility)
+				settingsPermissionRow(c, pal, "perm:ocr", "Screen Recording", "Required for Screen OCR",
+					p.bridge.ScreenCaptureTrusted(), "Open System Settings", p.bridge.RequestScreenCapture)
+			})
+			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+		} else {
+			ui.Box(c).FillWidth().Padding(10, 12).Radius(10).
+				Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
+				ui.Text(c, "Native macOS selection and permissions are unavailable in a non-CGo build (run with CGO_ENABLED=1).").
+					FontSize(12).TextColor(pal.Text)
+			})
+			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+		}
+
+		trigOn := p.setTrigger != nil && p.setTrigger.Get()
+		c.Key("set:trig")
+		settingsSwitch(c, pal, &trigOn, "Show floating button on text selection", func() {
+			if p.setTrigger != nil {
+				_ = p.setTrigger.Set(trigOn)
+			}
+			p.bridge.SetMouseMonitorEnabled(trigOn)
+			if !trigOn {
+				p.dismissTrigger()
+			}
+		})
+
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			aiOn := p.setAISuggest != nil && p.setAISuggest.Get()
+			c.Key("set:aisug")
+			settingsSwitch(c, pal, &aiOn, "AI Smart Suggestion on select", func() {
+				if p.setAISuggest != nil {
+					_ = p.setAISuggest.Set(aiOn)
+				}
+			})
+			ui.Text(c, "Uses your AI model after a brief pause to pick the best action for the selected text.").FontSize(12).TextColor(pal.Muted)
+		})
+
+		ui.Row(c).FillWidth().Height(controlHeight).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, "Global shortcut").FontSize(13).TextColor(pal.Text).Width(140)
+			ui.Box(c).Padding(3, 8).Radius(6).Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+				ui.Text(c, "⌘⇧K").FontSize(12).FontWeight(600).TextColor(pal.Text)
+			})
+			ui.Text(c, "Trigger on selection or open quick input").FontSize(12).TextColor(pal.Muted)
+		})
+
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+
+		ignored := p.ignoredApps()
+		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+			ui.Text(c, "Paused Apps").FontSize(13).FontWeight(600).TextColor(pal.Text)
+			if len(ignored) == 0 {
+				ui.Text(c, "No paused apps. You can pause Koto on an app from the ▾ quick menu.").FontSize(12).TextColor(pal.Muted)
+			} else {
+				for _, app := range ignored {
+					a := app
+					c.Key("ign:" + a.BundleID)
+					ui.Row(c).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).AlignItems(ui.Center).
+						Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+						ui.Text(c, a.AppName).FontSize(13).FontWeight(500).TextColor(pal.Text)
+						if a.BundleID != a.AppName {
+							ui.Text(c, a.BundleID).FontSize(11.5).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
+						} else {
+							ui.Spacer(c)
+						}
+						iconButton(c, pal, "Resume "+a.AppName, iconClose(), native.ButtonGhost, func() {
+							p.unignoreApp(a.BundleID)
+						})
+					})
+				}
+			}
+		})
 	})
 }
 
@@ -152,18 +590,8 @@ func (p *Plugin) settingsGeneralView(c *ui.Context) {
 					p.host.Toast(ui.Toast{Title: "Login item failed", Description: err.Error(), Type: native.ToastError})
 				}
 			})
-		}
-
-		// macOS Permissions
-		if p.bridge.SupportsNative() {
-			ui.Column(c).FillWidth().Gap(16).Children(func() {
-				ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
-				ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-					ui.Text(c, "macOS Permissions").FontSize(13).FontWeight(600).TextColor(pal.Text)
-					settingsPermissionRow(c, pal, "Screen Recording", "Needed for Screen OCR",
-						p.bridge.ScreenCaptureTrusted(), "Grant Screen Recording", p.bridge.RequestScreenCapture)
-				})
-			})
+		} else {
+			ui.Text(c, "Startup preferences are available in the desktop app.").FontSize(12.5).TextColor(pal.Muted)
 		}
 	})
 }

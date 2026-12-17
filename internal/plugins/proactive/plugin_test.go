@@ -20,19 +20,51 @@ import (
 )
 
 type fakeBridge struct {
-	calendarHit bool
-	openedPath  string
-	openedLine  int
-	openErr     error
-	spokenText  string
-	onDesktop   bool // what SetDesktopLevel set last
+	calendarHit     bool
+	openedPath      string
+	openedLine      int
+	openErr         error
+	spokenText      string
+	onDesktop       bool // what SetDesktopLevel set last
+	captureSel      platform.CapturedSelection
+	replacedTarget  uint64
+	replacedSource  string
+	replacedText    string
+	replaceOK       bool
+	releasedTargets []uint64
+	monitorEnabled  bool
+	overlayVisible  bool
+	onSelect        func(pt platform.Point, upward bool, sel platform.CapturedSelection)
+	onClickOutside  func()
 }
 
-func (f *fakeBridge) SupportsNative() bool              { return true }
-func (f *fakeBridge) CursorPos() platform.Point         { return platform.Point{X: 100, Y: 100} }
-func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool) { f.onDesktop = d }
-func (f *fakeBridge) ScreenCaptureTrusted() bool        { return true }
-func (f *fakeBridge) RequestScreenCapture()             {}
+func (f *fakeBridge) SupportsNative() bool { return true }
+func (f *fakeBridge) CaptureSelection(bool) platform.CapturedSelection {
+	return f.captureSel
+}
+func (f *fakeBridge) ReleaseTarget(targetID uint64) {
+	f.releasedTargets = append(f.releasedTargets, targetID)
+}
+func (f *fakeBridge) ReplaceText(targetID uint64, source, result string, _ bool) bool {
+	f.replacedTarget = targetID
+	f.replacedSource = source
+	f.replacedText = result
+	return f.replaceOK
+}
+func (f *fakeBridge) StartMouseMonitor(onSelect func(pt platform.Point, upward bool, sel platform.CapturedSelection), onClickOutside func()) bool {
+	f.onSelect = onSelect
+	f.onClickOutside = onClickOutside
+	return true
+}
+func (f *fakeBridge) StopMouseMonitor()                     {}
+func (f *fakeBridge) SetMouseMonitorEnabled(enabled bool)   { f.monitorEnabled = enabled }
+func (f *fakeBridge) SetOverlayVisible(visible bool)        { f.overlayVisible = visible }
+func (f *fakeBridge) CursorPos() platform.Point             { return platform.Point{X: 100, Y: 100} }
+func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool)     { f.onDesktop = d }
+func (f *fakeBridge) AccessibilityTrusted() bool            { return true }
+func (f *fakeBridge) RequestAccessibility()                 {}
+func (f *fakeBridge) ScreenCaptureTrusted() bool            { return true }
+func (f *fakeBridge) RequestScreenCapture()                 {}
 func (f *fakeBridge) ScanScreenOCR(string, string) (string, error) {
 	return "scanned text", nil
 }
@@ -51,23 +83,9 @@ func (f *fakeBridge) OpenPath(path string, line int) error {
 	return f.openErr
 }
 
-func TestParseProposedActions(t *testing.T) {
-	raw := "```json\n{\"actions\":[{\"title\":\"Build Budget Table\",\"subtitle\":\"Compare costs\",\"kind\":\"magicink\",\"prompt\":\"Make a table\"}]}\n```"
-	got, ok := ParseProposedActions(raw)
-	if !ok || len(got) != 1 || got[0].Kind != proactive.ActionMagicInk {
-		t.Fatalf("ParseProposedActions = %+v, ok=%v", got, ok)
-	}
-}
-
 func TestProactivePluginLifecycleAndFlows(t *testing.T) {
-	mode := "stream"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		if mode == "triage" {
-			_, _ = fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"{\"actions\":[{\"title\":\"Turn into Checklist\",\"subtitle\":\"Actionable items\",\"kind\":\"magicink\",\"prompt\":\"Checklist\"}]}"}}]}`)
-			_, _ = fmt.Fprintln(w, `data: [DONE]`)
-			return
-		}
 		_, _ = fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Polished "}}]}`)
 		_, _ = fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"sentence."}}]}`)
 		_, _ = fmt.Fprintln(w, `data: [DONE]`)
@@ -105,16 +123,7 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 		t.Fatalf("expected history entry recorded, got %+v", inst.history)
 	}
 
-	// 2. AI Proactive Triage
-	mode = "triage"
-	inst.proposeSmartActions()
-	h.Flush()
-	if len(inst.proposed) != 1 || inst.proposed[0].Title != "Turn into Checklist" {
-		t.Fatalf("expected proposed actions, got %+v, err=%q", inst.proposed, inst.triageErr)
-	}
-	mode = "stream"
-
-	// 3. PiG Proactive Agent multi-step tool loop
+	// 2. PiG Proactive Agent multi-step tool loop
 	var agentTurn atomic.Int32
 	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -163,14 +172,18 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 	}
 	_ = inst.setBaseURL.Set(srv.URL)
 
-	// 4. Smoke-render all views (empty demos + active suggestions + recipes + history + settings)
+	// 3. Smoke-render all views (run, pill, dropdown, history, settings)
 	for _, tc := range []struct {
 		name string
 		view func(*ui.Context)
 		w, h int
 	}{
-		{"strip", inst.stripView, 900, 44},
-		{"run-active", inst.workbenchView, 1000, 700},
+		{"strip", inst.stripView, 560, 44},
+		{"run-active", inst.workbenchView, 560, 520},
+		{"pill", inst.pillView, 200, 34},
+		{"dropdown", inst.dropdownView, 248, 300},
+		{"actions-settings", inst.settingsActionsView, 680, 600},
+		{"trigger-settings", inst.settingsTriggerView, 680, 500},
 		{"provider", inst.settingsProviderView, 680, 500},
 		{"general", inst.settingsGeneralView, 680, 500},
 	} {
@@ -180,16 +193,24 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 
 	inst.inputText = ""
 	inst.outputText = ""
-	ttEmpty := ui.NewTester(inst.workbenchView, 1000, 700)
+	ttEmpty := ui.NewTester(inst.workbenchView, 560, 520)
 	ttEmpty.Frame()
 
-	inst.activeTab = tabRecipes
-	ttRec := ui.NewTester(inst.workbenchView, 1000, 700)
-	ttRec.Frame()
-
 	inst.activeTab = tabHistory
-	ttHist := ui.NewTester(inst.workbenchView, 1000, 700)
+	ttHist := ui.NewTester(inst.workbenchView, 800, 680)
 	ttHist.Frame()
+
+	inst.editing = true
+	inst.editDraft = inst.actions[0]
+	ttEdit := ui.NewTester(inst.settingsActionsView, 680, 600)
+	ttEdit.Frame()
+	if err := ttEdit.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	ttEdit.Frame()
+	if inst.editing {
+		t.Fatal("expected Cancel to close action editor popup")
+	}
 }
 
 func TestAllowedURLsSkipModelWrittenPrompts(t *testing.T) {

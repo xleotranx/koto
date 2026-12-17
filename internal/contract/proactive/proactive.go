@@ -8,8 +8,12 @@ import (
 	"github.com/xleotranx/wada-kit/kernel"
 )
 
-// PanelWidth is the fixed width of Koto's main panel in every page and state.
-const PanelWidth = 800
+// PanelWidth is the standard width of Koto's panel for settings and history,
+// while CompactPanelWidth is used for the streamlined Actions & Preview card.
+const (
+	PanelWidth        = 800
+	CompactPanelWidth = 560
+)
 
 // ActionKind classifies how an action executes and renders its outcome.
 type ActionKind string

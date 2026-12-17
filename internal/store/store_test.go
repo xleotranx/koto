@@ -186,3 +186,29 @@ func TestOpenAddsWidgetsToAnOlderDatabase(t *testing.T) {
 		t.Fatalf("history = %+v, %v", got, err)
 	}
 }
+
+func TestReorderActions(t *testing.T) {
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	if err := s.SeedPresets([]proactive.Action{
+		{ID: "a", Name: "Alpha"},
+		{ID: "b", Name: "Beta"},
+		{ID: "c", Name: "Gamma"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReorderActions([]string{"c", "a", "b"}); err != nil {
+		t.Fatalf("ReorderActions: %v", err)
+	}
+	list, err := s.ListActions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 || list[0].ID != "c" || list[1].ID != "a" || list[2].ID != "b" {
+		t.Fatalf("ListActions order = [%s, %s, %s], want [c, a, b]", list[0].ID, list[1].ID, list[2].ID)
+	}
+}

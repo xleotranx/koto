@@ -1,0 +1,296 @@
+package proactive
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"koto/internal/contract/proactive"
+	"koto/internal/llm"
+	"koto/internal/magicink"
+
+	"github.com/xleotranx/wada-kit/kernel"
+)
+
+const (
+	aiSuggestDebounce = 350 * time.Millisecond
+	aiSuggestMaxRunes = 600
+	instantMinScore   = 87
+)
+
+type quickAction struct {
+	ID         string
+	Label      string
+	Icon       string
+	IsAI       bool
+	Suggestion *proactive.Suggestion
+	Action     *proactive.Action
+}
+
+func shortSuggestionLabel(s proactive.Suggestion) string {
+	switch s.ActionID {
+	case "local-clean-url":
+		return "Clean Link"
+	case "os-open-path":
+		return "Open File"
+	case "local-json-format":
+		return "Format JSON"
+	case "local-json-minify":
+		return "Minify JSON"
+	case "calendar-event":
+		return "Add to Calendar"
+	case "magic-table":
+		return "Make Table"
+	case "proactive-agent":
+		if strings.Contains(strings.ToLower(s.Title), "fetch") {
+			return "Fetch & Act"
+		}
+		return "Inspect File"
+	default:
+		return s.Title
+	}
+}
+
+func suggestionIcon(s proactive.Suggestion) string {
+	switch s.Kind {
+	case proactive.ActionLocal:
+		return "zap"
+	case proactive.ActionOS:
+		if s.ActionID == "calendar-event" {
+			return "calendar"
+		}
+		return "expand"
+	case proactive.ActionMagicInk:
+		return "list"
+	case proactive.ActionAgent:
+		return "sparkles"
+	case proactive.ActionAI:
+		return "sparkles"
+	default:
+		return "sparkles"
+	}
+}
+
+func (p *Plugin) suggestionToQuickAction(s proactive.Suggestion) quickAction {
+	sCopy := s
+	qa := quickAction{
+		ID:         s.ActionID,
+		Label:      shortSuggestionLabel(s),
+		Icon:       suggestionIcon(s),
+		Suggestion: &sCopy,
+	}
+	if act, ok := p.findAction(s.ActionID); ok {
+		actCopy := act
+		qa.Action = &actCopy
+		if act.Icon != "" {
+			qa.Icon = act.Icon
+		}
+	}
+	return qa
+}
+
+func actionToQuickAction(a proactive.Action, isAI bool) quickAction {
+	aCopy := a
+	return quickAction{
+		ID:     a.ID,
+		Label:  a.Name,
+		Icon:   a.Icon,
+		IsAI:   isAI,
+		Action: &aCopy,
+	}
+}
+
+// resolveInstantAction picks the 0ms primary action for sel: high-confidence
+// structured matches win first; otherwise the user's configured default for
+// editable vs. read-only text.
+func (p *Plugin) resolveInstantAction(sel proactive.SelectionContext, sugs []proactive.Suggestion) quickAction {
+	for _, s := range sugs {
+		if s.Score >= instantMinScore {
+			return p.suggestionToQuickAction(s)
+		}
+	}
+
+	defID := "translate"
+	if sel.Writable {
+		defID = "rewrite"
+	}
+	if sel.Writable && p.setDefaultEditable != nil {
+		if v := strings.TrimSpace(p.setDefaultEditable.Get()); v != "" {
+			defID = v
+		}
+	} else if !sel.Writable && p.setDefaultReadOnly != nil {
+		if v := strings.TrimSpace(p.setDefaultReadOnly.Get()); v != "" {
+			defID = v
+		}
+	}
+
+	if act, ok := p.findAction(defID); ok {
+		return actionToQuickAction(act, false)
+	}
+	fallbackID := "translate"
+	if sel.Writable {
+		fallbackID = "rewrite"
+	}
+	if act, ok := p.findAction(fallbackID); ok {
+		return actionToQuickAction(act, false)
+	}
+	if len(p.actions) > 0 {
+		return actionToQuickAction(p.actions[0], false)
+	}
+	return quickAction{ID: "translate", Label: "Translate", Icon: "chat"}
+}
+
+// buildDropdownItems returns the fixed curated action list for the dropdown,
+// optionally preceded by an AI pick or top 0ms context suggestion not already
+// shown on the primary pill button.
+func (p *Plugin) buildDropdownItems(sugs []proactive.Suggestion, primaryID, aiPickID string) []quickAction {
+	var items []quickAction
+	seen := map[string]bool{}
+	if primaryID != "" {
+		seen[primaryID] = true
+	}
+
+	if aiPickID != "" && !seen[aiPickID] {
+		if act, ok := p.findAction(aiPickID); ok {
+			items = append(items, actionToQuickAction(act, true))
+			seen[act.ID] = true
+		}
+	}
+
+	for _, s := range sugs {
+		if s.Kind != proactive.ActionLocal && s.Score < instantMinScore {
+			continue
+		}
+		if !seen[s.ActionID] {
+			items = append(items, p.suggestionToQuickAction(s))
+			seen[s.ActionID] = true
+			break
+		}
+	}
+
+	for _, a := range p.actions {
+		if !a.Pinned || seen[a.ID] {
+			continue
+		}
+		items = append(items, actionToQuickAction(a, false))
+		seen[a.ID] = true
+	}
+	return items
+}
+
+func buildDecisionPrompt(sel proactive.SelectionContext, actions []proactive.Action) []llm.Message {
+	var catalog strings.Builder
+	for _, a := range actions {
+		fmt.Fprintf(&catalog, "- %q: %s — %s\n", a.ID, a.Name, a.Description)
+	}
+	snippet := truncateRunes(strings.TrimSpace(sel.Text), aiSuggestMaxRunes)
+	app := sel.AppName
+	if app == "" {
+		app = "macOS"
+	}
+	mode := "read-only"
+	if sel.Writable {
+		mode = "editable"
+	}
+	sys := "You are Koto's action router. Pick the single best action ID from the list below for text selected in " + app + " (" + mode + ").\n" +
+		"Available actions:\n" + catalog.String() +
+		`Return JSON only: {"id":"<action_id>"}`
+	return []llm.Message{
+		{Role: "system", Content: sys},
+		{Role: "user", Content: snippet},
+	}
+}
+
+func parseAIDecision(raw string, actions []proactive.Action) (string, bool) {
+	s := magicink.StripCodeFence(raw)
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(s), &out); err != nil || strings.TrimSpace(out.ID) == "" {
+		return "", false
+	}
+	target := strings.TrimSpace(out.ID)
+	for _, a := range actions {
+		if a.ID == target {
+			return a.ID, true
+		}
+	}
+	return "", false
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+// scheduleAIDecision runs an opt-in, debounced model classification for the
+// current floating selection. If the user is already hovering the pill or has
+// the dropdown open, the primary button stays locked to prevent misclicks.
+func (p *Plugin) scheduleAIDecision(sel proactive.SelectionContext) {
+	p.decideTask.Cancel()
+	p.aiPickID = ""
+	if p.setAISuggest == nil || !p.setAISuggest.Get() {
+		return
+	}
+	if strings.TrimSpace(p.effectiveAPIKey()) == "" || len([]rune(strings.TrimSpace(sel.Text))) < 12 {
+		return
+	}
+	actions := append([]proactive.Action(nil), p.actions...)
+	if len(actions) == 0 {
+		return
+	}
+	msgs := buildDecisionPrompt(sel, actions)
+	baseURL := p.setBaseURL.Get()
+	model := p.setModel.Get()
+	apiKey := p.effectiveAPIKey()
+	client := p.llmClient
+	selText := sel.Text
+
+	kernel.Go(p.ctx, &p.decideTask, func(ctx context.Context) (string, error) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(aiSuggestDebounce):
+		}
+		raw, _, err := client.Stream(ctx, llm.Request{
+			BaseURL:  baseURL,
+			APIKey:   apiKey,
+			Model:    model,
+			Messages: msgs,
+		}, nil)
+		return raw, err
+	}, func(raw string, err error) {
+		if err != nil || p.selection.Text != selText {
+			return
+		}
+		id, ok := parseAIDecision(raw, actions)
+		if !ok {
+			return
+		}
+		p.applyAIDecision(id)
+	})
+}
+
+func (p *Plugin) applyAIDecision(id string) {
+	act, ok := p.findAction(id)
+	if !ok {
+		return
+	}
+	p.aiPickID = id
+	// Anti-misclick guard: never swap the primary button under the cursor or while dropdown is open.
+	if p.pillHovered || p.dropdownOpen {
+		if p.dropWin != nil && p.dropWin.IsVisible() {
+			p.dropWin.Invalidate()
+		}
+		return
+	}
+	p.pillPrimary = actionToQuickAction(act, true)
+	if p.pillWin != nil && p.pillWin.IsVisible() {
+		p.pillWin.Invalidate()
+	}
+}

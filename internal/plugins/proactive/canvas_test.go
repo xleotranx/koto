@@ -22,7 +22,7 @@ func TestCanvasInteractions(t *testing.T) {
 			ui.Box(c).FillWidth().Height(40).Children(func() { p.stripView(c) })
 			p.workbenchView(c)
 		})
-	}, 600, 340)
+	}, 560, 340)
 	tt.Frame()
 	click := func(label string) {
 		t.Helper()
@@ -31,6 +31,8 @@ func TestCanvasInteractions(t *testing.T) {
 		}
 		tt.Frame()
 	}
+
+	// Strip menu -> History -> Back to Actions
 	click("Koto menu")
 	if err := tt.ChooseMenuItem("History"); err != nil {
 		t.Fatal(err)
@@ -40,10 +42,13 @@ func TestCanvasInteractions(t *testing.T) {
 		t.Fatal("History did not open")
 	}
 	click("‹  Back to Actions")
-	click("Living Actions")
-	click("JSON")
+
+	// Paste JSON -> primary split button adapts to "Format JSON" -> Replace & Undo
+	p.setSource(`{"app":"Koto","simple":true}`)
+	tt.Frame()
+	click("Format JSON")
 	if !strings.Contains(p.outputText, "\n") {
-		t.Fatalf("formatted example: %q", p.outputText)
+		t.Fatalf("formatted JSON: %q", p.outputText)
 	}
 	original := p.inputText
 	click("Replace")
@@ -54,19 +59,14 @@ func TestCanvasInteractions(t *testing.T) {
 	if p.inputText != original {
 		t.Fatal("undo lost original")
 	}
-	click("Magic Ink")
-	click("Checklist")
-	if !strings.Contains(p.wbWebViewHTML, "Interactive Checklist") {
-		t.Fatal("missing checklist")
+
+	// Dropdown menu shows curated quick actions
+	click("More actions")
+	if err := tt.ChooseMenuItem("Minify JSON"); err != nil {
+		t.Fatal(err)
 	}
-	click("Edit source")
-	click("Table")
-	if !strings.Contains(p.wbWebViewHTML, "Interactive Table") {
-		t.Fatal("missing table")
-	}
-	click("Ghost Edit")
-	click("More")
-	if _, ok := tt.Find("Run Agent"); !ok {
-		t.Fatal("missing agent")
+	tt.Frame()
+	if strings.Contains(p.outputText, "\n") {
+		t.Fatalf("expected minified JSON, got %q", p.outputText)
 	}
 }

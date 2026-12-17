@@ -12,7 +12,7 @@ Koto is a native macOS desktop utility built on `github.com/xleotranx/wada-kit` 
 3. **UI thread discipline**: All plugin state belongs to the UI thread. Background work runs via `kernel.Go` or `Scope.Spawn`, never raw `go` statements (enforced by `kittest.PluginsSpawnTheirGoroutines`).
 4. **Palette discipline**: Every color comes from `native.PaletteFor` (enforced by `kittest.ColorsStayInThePalette`).
 5. **No-CGo testability**: macOS CGo (`AXUIElement`, `NSEvent`, Vision OCR, `NSSpeechSynthesizer`) lives in `internal/platform/*_darwin.{go,m}` with `!darwin || !cgo` stubs so `CGO_ENABLED=0 go test ./...` passes.
-6. **AI backend & PiG boundary**: Defaults to OpenCode Go (`https://opencode.ai/zen/go/v1`, model `deepseek-v4.1-flash`), API key stored in `mygo.Secrets.Service("koto")` with `OPENCODE_API_KEY` env fallback. Multi-step proactive agent loops use `github.com/Pi-in-Go/PiG`, whose types stay isolated inside `internal/agent` (enforced by `depguard`).
+6. **AI backend & PiG boundary**: Defaults to OpenCode Go (`https://opencode.ai/zen/go/v1`, model `deepseek-v4.1-flash`), API key stored in `mygo.Secrets.Service("koto")` unless `OPENCODE_API_KEY` is set, which is used instead and leaves the Keychain alone (`make dev` takes it from a git-ignored `.env`). Multi-step proactive agent loops use `github.com/Pi-in-Go/PiG`, whose types stay isolated inside `internal/agent` (enforced by `depguard`).
 
 ## Verification
 

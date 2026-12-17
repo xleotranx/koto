@@ -75,10 +75,12 @@ func TestMagicInkUsesItsOwnPrompt(t *testing.T) {
 	if body := r.lastBody.Load().(string); !strings.Contains(body, "Answer in Koto style.") || strings.Count(body, "Extract every actionable") != 1 {
 		t.Errorf("edited recipe sent %s", body)
 	}
-	r.runProposedAction(proactive.ProposedAction{Title: "Budget", Kind: proactive.ActionMagicInk, Prompt: "Make a budget calculator"})
+	_ = r.setLangA.Set("Japanese")
+	_ = r.setLangB.Set("English")
+	r.runWorkbenchAction(r.action(t, "translate"))
 	r.h.Flush()
-	if body := r.lastBody.Load().(string); !strings.Contains(body, "Make a budget calculator") || !strings.Contains(body, "ONLY an HTML fragment") {
-		t.Errorf("proposed action sent %s", body)
+	if body := r.lastBody.Load().(string); !strings.Contains(body, "Japanese") || !strings.Contains(body, "English") {
+		t.Errorf("translate did not expand language pair: %s", body)
 	}
 }
 
@@ -168,7 +170,7 @@ func TestHistoryFilterFollowsRenames(t *testing.T) {
 	}
 	r.histFilter = "rewrite"
 	r.reloadHistory()
-	if len(r.history) != 1 || r.history[0].ActionName != "Ghost Rewrite" {
+	if len(r.history) != 1 || r.history[0].ActionName != "Improve" {
 		t.Fatalf("history = %+v", r.history)
 	}
 	_ = r.db.ClearHistory(false)
@@ -197,7 +199,7 @@ func TestStreamToJoinsUpdates(t *testing.T) {
 }
 
 func TestCommandsShowAHiddenPanel(t *testing.T) {
-	for _, id := range []string{"proactive.tab.run", "proactive.tab.recipes", "proactive.tab.history", "proactive.ocr"} {
+	for _, id := range []string{"proactive.tab.run", "proactive.tab.history", "proactive.ocr"} {
 		r := newRig(t)
 		r.host.Hidden = true
 		for _, e := range kernel.Items(r.ctx, kernel.Commands) {

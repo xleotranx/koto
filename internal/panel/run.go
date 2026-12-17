@@ -41,7 +41,7 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 	mygo.App.WhenReady(func() {
 		var s *kit.Shell
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Koto", Width: proactive.PanelWidth, Height: 340, MinWidth: 580, MinHeight: 160,
+			Title: "Koto", Width: proactive.CompactPanelWidth, Height: 340, MinWidth: 480, MinHeight: 160,
 			Panel: true, Frameless: true, Transparent: true, CornerRadius: 22,
 			AlwaysOnTop: true, DisableResize: true,
 			Content: ui.View(func(c *ui.Context) {

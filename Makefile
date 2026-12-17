@@ -1,4 +1,4 @@
-.PHONY: check vet lint test test-nocgo build run package
+.PHONY: check vet lint test test-nocgo build run package dev
 
 check: vet lint test test-nocgo build
 
@@ -21,4 +21,9 @@ run:
 	go run .
 
 package:
-	GOWORK=off go tool mygo build
+	CGO_ENABLED=1 GOWORK=off go tool mygo build
+
+# dev runs a development build and rebuilds it as you edit. A line
+# OPENCODE_API_KEY=... in .env saves it from asking for the Keychain each time.
+dev:
+	set -a; if [ -f .env ]; then . ./.env; fi; set +a; CGO_ENABLED=1 GOWORK=off go tool mygo dev

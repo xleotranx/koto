@@ -7,9 +7,10 @@ import (
 )
 
 func (p *Plugin) initTray() {
+	trigOn := p.setTrigger != nil && p.setTrigger.Get()
 	items := []*mygo.MenuItem{
 		{
-			Label: "Open Koto Actions",
+			Label: "Open Koto",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				p.ctx.Post(func() {
 					p.showTab(tabRun)
@@ -25,6 +26,21 @@ func (p *Plugin) initTray() {
 			},
 		})
 	}
+	items = append(items, &mygo.MenuItem{
+		Label:   "Selection Trigger",
+		Type:    mygo.MenuItemCheckbox,
+		Checked: trigOn,
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			p.ctx.Post(func() {
+				next := !p.setTrigger.Get()
+				_ = p.setTrigger.Set(next)
+				p.bridge.SetMouseMonitorEnabled(next)
+				if !next {
+					p.dismissTrigger()
+				}
+			})
+		},
+	})
 	if p.openDesk != nil {
 		items = append(items, &mygo.MenuItem{
 			Label: "Show or Hide Desktop Widgets",
@@ -34,9 +50,18 @@ func (p *Plugin) initTray() {
 	items = append(items,
 		&mygo.MenuItem{Type: mygo.MenuItemSeparator},
 		&mygo.MenuItem{
+			Label: "History",
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				p.ctx.Post(func() {
+					p.showTab(tabHistory)
+				})
+			},
+		},
+		&mygo.MenuItem{
 			Label: "Settings…",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				p.ctx.Post(func() {
+					p.endSelection()
 					p.host.SetHidden(false)
 					p.host.ShowPage(kitsettings.PageID)
 				})

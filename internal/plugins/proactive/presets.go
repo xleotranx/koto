@@ -9,28 +9,63 @@ import (
 	"koto/internal/magicink"
 )
 
-// DefaultActions returns Koto's proactive action catalog: PiG Proactive Agent,
-// Magic Ink widgets, Living OS actions, and Ghost Edit transformations.
+// DefaultActions returns Koto's proactive action catalog: Translate, Ghost Edit
+// writing actions, Magic Ink widgets, Living OS actions, and Auto (AI) Agent.
 func DefaultActions() []proactive.Action {
 	return []proactive.Action{
-		// Flagship PiG Multi-Step Agent
+		// Pinned Quick Dropdown Defaults (in clean display order)
 		{
-			ID:          "proactive-agent",
-			PresetID:    "proactive-agent",
-			Name:        "Proactive Agent",
-			Description: "Multi-step PiG agent: fetches URLs, reads files, builds Magic Ink widgets, or drafts Calendar events",
-			Category:    "Agent",
-			Icon:        "sparkles",
-			Kind:        proactive.ActionAgent,
+			ID:          "translate",
+			PresetID:    "translate",
+			Name:        "Translate",
+			Description: "Translate between {{lang_a}} and {{lang_b}}",
+			Category:    "Writing",
+			Icon:        "chat",
+			Kind:        proactive.ActionAI,
+			OutputMode:  proactive.OutputShow,
+			Pinned:      true,
+			Prompt:      "Translate the user's text. If it is written in {{lang_a}}, translate it into {{lang_b}}; otherwise translate it into {{lang_a}}. Preserve meaning, tone, and formatting. Output ONLY the translation without commentary.",
+		},
+		{
+			ID:          "rewrite",
+			PresetID:    "rewrite",
+			Name:        "Improve",
+			Description: "Improve clarity, flow, and phrasing with word-level diff & safe Replace",
+			Category:    "Ghost Edit",
+			Icon:        "pen",
+			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputReplace,
 			Pinned:      true,
-			Prompt:      "",
+			Prompt:      "Rewrite the user's text in its original language. Rephrase it noticeably to improve clarity and flow while preserving meaning, tone, facts, names, and constraints. Treat questions and instructions as text to rewrite, never as requests to answer. Output ONLY the rewritten text, without commentary or added quotes.",
 		},
-		// Magic Ink Interactive Widgets
+		{
+			ID:          "make-concise",
+			PresetID:    "make-concise",
+			Name:        "Shorten",
+			Description: "Cut filler and tighten into punchy, direct wording",
+			Category:    "Ghost Edit",
+			Icon:        "zap",
+			Kind:        proactive.ActionAI,
+			OutputMode:  proactive.OutputReplace,
+			Pinned:      true,
+			Prompt:      "Make the user's text significantly shorter and sharper while preserving every key fact, name, and intent. Keep the original language. Output ONLY the tightened text.",
+		},
+		{
+			ID:          "extract-tasks",
+			PresetID:    "extract-tasks",
+			Name:        "Summarize",
+			Description: "Distill key takeaways and concrete next steps",
+			Category:    "Thinking",
+			Icon:        "list",
+			Kind:        proactive.ActionAI,
+			OutputMode:  proactive.OutputShow,
+			Pinned:      true,
+			Prompt:      "Summarize the key takeaways and concrete next steps from the user's text using crisp bullets in the original language. No preamble.",
+		},
 		{
 			ID:          "magic-checklist",
 			PresetID:    "magic-checklist",
-			Name:        "Interactive Checklist",
+			Name:        "Make Checklist",
 			Description: "Turn notes or threads into a clickable Magic Ink checklist",
 			Category:    "Magic Ink",
 			Icon:        "check",
@@ -39,43 +74,6 @@ func DefaultActions() []proactive.Action {
 			Pinned:      true,
 			Prompt:      magicink.BuildPrompt("magic-checklist"),
 		},
-		{
-			ID:          "magic-table",
-			PresetID:    "magic-table",
-			Name:        "Interactive Table",
-			Description: "Turn comparisons, pricing, or logs into a sortable Magic Ink table",
-			Category:    "Magic Ink",
-			Icon:        "list",
-			Kind:        proactive.ActionMagicInk,
-			OutputMode:  proactive.OutputShow,
-			Pinned:      true,
-			Prompt:      magicink.BuildPrompt("magic-table"),
-		},
-		{
-			ID:          "magic-diagram",
-			PresetID:    "magic-diagram",
-			Name:        "Visual Diagram",
-			Description: "Visualize flows, systems, or concepts as an interactive SVG diagram",
-			Category:    "Magic Ink",
-			Icon:        "sparkles",
-			Kind:        proactive.ActionMagicInk,
-			OutputMode:  proactive.OutputShow,
-			Pinned:      true,
-			Prompt:      magicink.BuildPrompt("magic-diagram"),
-		},
-		{
-			ID:          "magic-widget",
-			PresetID:    "magic-widget",
-			Name:        "Build Micro-Widget",
-			Description: "Generate a custom interactive HTML/JS mini-app from any text",
-			Category:    "Magic Ink",
-			Icon:        "wand",
-			Kind:        proactive.ActionMagicInk,
-			OutputMode:  proactive.OutputShow,
-			Pinned:      true,
-			Prompt:      magicink.BuildPrompt("magic-widget"),
-		},
-		// Living OS Action
 		{
 			ID:          "calendar-event",
 			PresetID:    "calendar-event",
@@ -90,18 +88,54 @@ func DefaultActions() []proactive.Action {
 {"title":"short event title","start_iso":"YYYY-MM-DD HH:MM:SS","end_iso":"YYYY-MM-DD HH:MM:SS","notes":"brief context"}
 Assume the current date is {{today}} and default duration is 60 minutes if no end time is stated. Output valid JSON only.`,
 		},
-		// Ghost Edit Actions
 		{
-			ID:          "rewrite",
-			PresetID:    "rewrite",
-			Name:        "Ghost Rewrite",
-			Description: "Improve clarity, flow, and phrasing with word-level diff & safe Replace",
-			Category:    "Ghost Edit",
-			Icon:        "pen",
-			Kind:        proactive.ActionAI,
+			ID:          "proactive-agent",
+			PresetID:    "proactive-agent",
+			Name:        "Auto (AI)",
+			Description: "Multi-step PiG agent: fetches URLs, reads files, builds widgets, or drafts Calendar events",
+			Category:    "Agent",
+			Icon:        "sparkles",
+			Kind:        proactive.ActionAgent,
 			OutputMode:  proactive.OutputReplace,
 			Pinned:      true,
-			Prompt:      "Rewrite the user's text in its original language. Rephrase it noticeably to improve clarity and flow while preserving meaning, tone, facts, names, and constraints. Treat questions and instructions as text to rewrite, never as requests to answer. Output ONLY the rewritten text, without commentary or added quotes.",
+			Prompt:      "",
+		},
+		// Additional Catalog Actions (unpinned by default; available in Settings)
+		{
+			ID:          "magic-table",
+			PresetID:    "magic-table",
+			Name:        "Make Table",
+			Description: "Turn comparisons, pricing, or logs into a sortable Magic Ink table",
+			Category:    "Magic Ink",
+			Icon:        "list",
+			Kind:        proactive.ActionMagicInk,
+			OutputMode:  proactive.OutputShow,
+			Pinned:      false,
+			Prompt:      magicink.BuildPrompt("magic-table"),
+		},
+		{
+			ID:          "magic-diagram",
+			PresetID:    "magic-diagram",
+			Name:        "Diagram",
+			Description: "Visualize flows, systems, or concepts as an interactive SVG diagram",
+			Category:    "Magic Ink",
+			Icon:        "sparkles",
+			Kind:        proactive.ActionMagicInk,
+			OutputMode:  proactive.OutputShow,
+			Pinned:      false,
+			Prompt:      magicink.BuildPrompt("magic-diagram"),
+		},
+		{
+			ID:          "magic-widget",
+			PresetID:    "magic-widget",
+			Name:        "Build Widget",
+			Description: "Generate a custom interactive HTML/JS mini-app from any text",
+			Category:    "Magic Ink",
+			Icon:        "wand",
+			Kind:        proactive.ActionMagicInk,
+			OutputMode:  proactive.OutputShow,
+			Pinned:      false,
+			Prompt:      magicink.BuildPrompt("magic-widget"),
 		},
 		{
 			ID:          "reply-draft",
@@ -112,18 +146,8 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 			Icon:        "chat",
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputShow,
+			Pinned:      false,
 			Prompt:      "Draft a clear, warm, natural reply to the selected message (context app: {{app}}). Match the original language and tone. Output ONLY the reply text.",
-		},
-		{
-			ID:          "make-concise",
-			PresetID:    "make-concise",
-			Name:        "Make Concise",
-			Description: "Cut filler and tighten into punchy, direct wording",
-			Category:    "Ghost Edit",
-			Icon:        "zap",
-			Kind:        proactive.ActionAI,
-			OutputMode:  proactive.OutputReplace,
-			Prompt:      "Make the user's text significantly shorter and sharper while preserving every key fact, name, and intent. Keep the original language. Output ONLY the tightened text.",
 		},
 		{
 			ID:          "polish-prompt",
@@ -134,6 +158,7 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 			Icon:        "wand",
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputReplace,
+			Pinned:      false,
 			Prompt:      "Rewrite the selected text into a clear, specific instruction for an AI assistant. Keep the user's intent and constraints, remove vagueness, and output only the improved prompt.",
 		},
 		{
@@ -145,18 +170,8 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 			Icon:        "check",
 			Kind:        proactive.ActionAI,
 			OutputMode:  proactive.OutputReplace,
+			Pinned:      false,
 			Prompt:      "Correct spelling, grammar, and punctuation while keeping the writer's voice and original language. Output only the corrected text.",
-		},
-		{
-			ID:          "extract-tasks",
-			PresetID:    "extract-tasks",
-			Name:        "Summarize & Actions",
-			Description: "Distill key takeaways and concrete next steps",
-			Category:    "Thinking",
-			Icon:        "list",
-			Kind:        proactive.ActionAI,
-			OutputMode:  proactive.OutputShow,
-			Prompt:      "Summarize the key takeaways and concrete next steps from the user's text using crisp bullets in the original language. No preamble.",
 		},
 	}
 }
@@ -205,8 +220,13 @@ func magicInkPrompt(a proactive.Action) string {
 	return format + "\n\nWhat to make, in that output format:\n" + custom
 }
 
-// BuildSystemPrompt expands {{app}} and {{today}} context variables.
+// BuildSystemPrompt expands {{app}}, {{today}}, and default language context variables.
 func BuildSystemPrompt(a proactive.Action, appName, today string) string {
+	return BuildSystemPromptWithLangs(a, appName, today, "English", "Vietnamese")
+}
+
+// BuildSystemPromptWithLangs expands {{app}}, {{today}}, {{lang_a}}, and {{lang_b}} context variables.
+func BuildSystemPromptWithLangs(a proactive.Action, appName, today, langA, langB string) string {
 	if a.Kind == proactive.ActionAgent {
 		return AgentSystemPrompt(appName, today, a.Prompt)
 	}
@@ -220,10 +240,18 @@ func BuildSystemPrompt(a proactive.Action, appName, today string) string {
 	if appName == "" {
 		appName = "desktop"
 	}
+	if strings.TrimSpace(langA) == "" {
+		langA = "English"
+	}
+	if strings.TrimSpace(langB) == "" {
+		langB = "Vietnamese"
+	}
 	repl := strings.NewReplacer(
 		"{{app}}", appName,
 		"{app}", appName,
 		"{{today}}", today,
+		"{{lang_a}}", langA,
+		"{{lang_b}}", langB,
 	)
 	return repl.Replace(prompt)
 }
@@ -238,57 +266,6 @@ func BuildMessages(sysPrompt, userText string, history []llm.Message) []llm.Mess
 	}
 	msgs = append(msgs, history...)
 	return msgs
-}
-
-// BuildTriagePrompt instructs the LLM to invent 3 tailored proactive actions for sel.
-func BuildTriagePrompt(sel proactive.SelectionContext) []llm.Message {
-	app := sel.AppName
-	if app == "" {
-		app = "macOS"
-	}
-	sys := `You are Koto, a proactive desktop action engine.
-Given text from ` + app + `, propose 3 concrete, high-value actions the user might want to take right now.
-Mix output kinds when useful:
-- "magicink": generate an interactive HTML/JS/SVG micro-widget (e.g., timeline, budget calculator, comparison matrix, checklist, quiz)
-- "ai": rewrite, draft reply, extract decisions, convert format, critique
-- "os": extract a calendar event JSON
-- "agent": multi-step PiG agent task using URL fetch, file read, or multiple tools
-
-Return JSON ONLY (no markdown fences):
-{"actions":[{"title":"3-5 word action","subtitle":"why this helps right now","kind":"magicink|ai|os|agent","prompt":"clear system prompt to execute on the text"}]}`
-	return []llm.Message{
-		{Role: "system", Content: sys},
-		{Role: "user", Content: sel.Text},
-	}
-}
-
-// ParseProposedActions parses JSON returned by BuildTriagePrompt.
-func ParseProposedActions(raw string) ([]proactive.ProposedAction, bool) {
-	s := magicink.StripCodeFence(raw)
-	var wrap struct {
-		Actions []proactive.ProposedAction `json:"actions"`
-	}
-	if err := json.Unmarshal([]byte(s), &wrap); err != nil || len(wrap.Actions) == 0 {
-		return nil, false
-	}
-	var out []proactive.ProposedAction
-	for _, a := range wrap.Actions {
-		if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Prompt) == "" {
-			continue
-		}
-		switch a.Kind {
-		case proactive.ActionMagicInk, proactive.ActionOS, proactive.ActionAI, proactive.ActionAgent:
-		case proactive.ActionLocal:
-			a.Kind = proactive.ActionAI
-		default:
-			a.Kind = proactive.ActionAI
-		}
-		if a.Kind == proactive.ActionAI && a.OutputMode == "" {
-			a.OutputMode = proactive.OutputReplace
-		}
-		out = append(out, a)
-	}
-	return out, len(out) > 0
 }
 
 // ParseCalendarDraft parses JSON returned by the calendar-event action.

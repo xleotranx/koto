@@ -17,14 +17,129 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
-type darwinBridge struct{}
+type darwinBridge struct {
+	mu             sync.RWMutex
+	onMouseSelect  func(Point, bool, CapturedSelection)
+	onClickOutside func()
+}
 
-func newBridge() Bridge { return &darwinBridge{} }
+var activeDarwin *darwinBridge
+var activeMu sync.RWMutex
+
+func newBridge() Bridge {
+	b := &darwinBridge{}
+	activeMu.Lock()
+	activeDarwin = b
+	activeMu.Unlock()
+	return b
+}
+
+//export kotoGoOnMouseSelect
+func kotoGoOnMouseSelect(x C.int, y C.int, upward C.bool, text *C.char, appName *C.char, bundleID *C.char, targetID C.uint64_t, writable C.bool) {
+	activeMu.RLock()
+	b := activeDarwin
+	activeMu.RUnlock()
+	if b == nil {
+		return
+	}
+	b.mu.RLock()
+	cb := b.onMouseSelect
+	b.mu.RUnlock()
+	if cb == nil {
+		return
+	}
+	sel := CapturedSelection{
+		TargetID: uint64(targetID),
+		Writable: bool(writable),
+	}
+	if text != nil {
+		sel.Text = C.GoString(text)
+	}
+	if appName != nil {
+		sel.AppName = C.GoString(appName)
+	}
+	if bundleID != nil {
+		sel.BundleID = C.GoString(bundleID)
+	}
+	cb(Point{X: int(x), Y: int(y)}, bool(upward), sel)
+}
+
+//export kotoGoOnClickOutside
+func kotoGoOnClickOutside() {
+	activeMu.RLock()
+	b := activeDarwin
+	activeMu.RUnlock()
+	if b == nil {
+		return
+	}
+	b.mu.RLock()
+	cb := b.onClickOutside
+	b.mu.RUnlock()
+	if cb != nil {
+		cb()
+	}
+}
 
 func (b *darwinBridge) SupportsNative() bool { return true }
+
+func (b *darwinBridge) CaptureSelection(allowClipboardFallback bool) CapturedSelection {
+	raw := C.koto_capture_selection(C.bool(allowClipboardFallback))
+	defer C.koto_free_selection(&raw)
+	sel := CapturedSelection{
+		TargetID: uint64(raw.target_id),
+		Writable: bool(raw.writable),
+	}
+	if raw.text != nil {
+		sel.Text = C.GoString(raw.text)
+	}
+	if raw.app_name != nil {
+		sel.AppName = C.GoString(raw.app_name)
+	}
+	if raw.bundle_id != nil {
+		sel.BundleID = C.GoString(raw.bundle_id)
+	}
+	return sel
+}
+
+func (b *darwinBridge) ReleaseTarget(targetID uint64) {
+	C.koto_release_target(C.uint64_t(targetID))
+}
+
+func (b *darwinBridge) ReplaceText(targetID uint64, source, result string, undo bool) bool {
+	cs := C.CString(source)
+	cr := C.CString(result)
+	defer C.free(unsafe.Pointer(cs))
+	defer C.free(unsafe.Pointer(cr))
+	return bool(C.koto_replace_text(C.uint64_t(targetID), cs, cr, C.bool(undo)))
+}
+
+func (b *darwinBridge) StartMouseMonitor(onSelect func(Point, bool, CapturedSelection), onClickOutside func()) bool {
+	b.mu.Lock()
+	b.onMouseSelect = onSelect
+	b.onClickOutside = onClickOutside
+	b.mu.Unlock()
+	return bool(C.koto_start_mouse_monitor())
+}
+
+func (b *darwinBridge) StopMouseMonitor() {
+	C.koto_stop_mouse_monitor()
+	b.mu.Lock()
+	b.onMouseSelect = nil
+	b.onClickOutside = nil
+	b.mu.Unlock()
+}
+
+func (b *darwinBridge) SetMouseMonitorEnabled(enabled bool) {
+	C.koto_set_mouse_monitor_enabled(C.bool(enabled))
+}
+
+func (b *darwinBridge) SetOverlayVisible(visible bool) {
+	C.koto_set_overlay_visible(C.bool(visible))
+}
 
 func (b *darwinBridge) CursorPos() Point {
 	var x, y C.int
@@ -34,6 +149,14 @@ func (b *darwinBridge) CursorPos() Point {
 
 func (b *darwinBridge) SetDesktopLevel(window uintptr, desktop bool) {
 	C.koto_set_desktop_level(C.uintptr_t(window), C.bool(desktop))
+}
+
+func (b *darwinBridge) AccessibilityTrusted() bool {
+	return bool(C.koto_accessibility_trusted())
+}
+
+func (b *darwinBridge) RequestAccessibility() {
+	C.koto_request_accessibility()
 }
 
 func (b *darwinBridge) ScreenCaptureTrusted() bool {

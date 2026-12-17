@@ -1,0 +1,101 @@
+package proactive
+
+import (
+	"testing"
+
+	"koto/internal/contract/proactive"
+	"koto/internal/platform"
+)
+
+func TestTriggerSelectionAndReplaceFlow(t *testing.T) {
+	r := newRig(t)
+	r.bridge.replaceOK = true
+
+	// 1. Ignored app skips trigger and releases AX target
+	r.ignoreApp("com.apple.Terminal", "Terminal")
+	r.onMouseSelection(platform.Point{X: 200, Y: 300}, false, proactive.SelectionContext{
+		Text:     "echo hello world",
+		AppName:  "Terminal",
+		BundleID: "com.apple.Terminal",
+		Writable: true,
+		TargetID: 41,
+		Source:   "selection",
+	})
+	if r.selection.Text != "" {
+		t.Fatalf("expected ignored app to be skipped, got selection %+v", r.selection)
+	}
+	if len(r.bridge.releasedTargets) != 1 || r.bridge.releasedTargets[0] != 41 {
+		t.Fatalf("releasedTargets = %v, want [41]", r.bridge.releasedTargets)
+	}
+
+	// 2. Allowed app sets pillPrimary and stores selection
+	r.onMouseSelection(platform.Point{X: 220, Y: 320}, false, proactive.SelectionContext{
+		Text:     "please fix this rough sentence",
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Writable: true,
+		TargetID: 77,
+		Source:   "selection",
+	})
+	if r.selection.TargetID != 77 || r.pillPrimary.ID != "rewrite" {
+		t.Fatalf("selection=%+v pillPrimary=%+v", r.selection, r.pillPrimary)
+	}
+
+	// 3. Clicking primary pill button runs into preview card without dropping TargetID
+	r.runPillPrimary()
+	r.h.Flush()
+	if r.outputText != "out1" {
+		t.Fatalf("outputText = %q, want out1", r.outputText)
+	}
+	if !r.hasExternalReplaceTarget() {
+		t.Fatal("expected external replace target to remain valid for preview card")
+	}
+
+	// 4. Replace applies via bridge.ReplaceText and hides panel
+	r.replaceExternalSelection()
+	if r.bridge.replacedTarget != 77 || r.bridge.replacedText != "out1" {
+		t.Fatalf("ReplaceText got target=%d text=%q", r.bridge.replacedTarget, r.bridge.replacedText)
+	}
+	if !r.host.Hidden {
+		t.Fatal("expected panel to hide after successful Replace")
+	}
+}
+
+func TestDismissTriggerOwnership(t *testing.T) {
+	r := newRig(t)
+
+	// When pill owns the selection, dismissTrigger releases it
+	r.onMouseSelection(platform.Point{X: 100, Y: 100}, false, proactive.SelectionContext{
+		Text:     "hello world",
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Writable: true,
+		TargetID: 88,
+		Source:   "selection",
+	})
+	if r.panelOwnsSelection {
+		t.Fatal("expected panelOwnsSelection to be false while pill is open")
+	}
+	r.dismissTrigger()
+	if r.selection.Text != "" || len(r.bridge.releasedTargets) != 1 || r.bridge.releasedTargets[0] != 88 {
+		t.Fatalf("dismissTrigger did not release pill target: sel=%+v released=%v", r.selection, r.bridge.releasedTargets)
+	}
+
+	// When panel owns the selection (e.g. preview card open), dismissTrigger preserves it
+	r.onMouseSelection(platform.Point{X: 100, Y: 100}, false, proactive.SelectionContext{
+		Text:     "hello world",
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Writable: true,
+		TargetID: 99,
+		Source:   "selection",
+	})
+	r.runPillPrimary()
+	if !r.panelOwnsSelection {
+		t.Fatal("expected panelOwnsSelection to be true after opening preview card")
+	}
+	r.dismissTrigger()
+	if r.selection.TargetID != 99 {
+		t.Fatalf("dismissTrigger cleared panel-owned target: sel=%+v", r.selection)
+	}
+}

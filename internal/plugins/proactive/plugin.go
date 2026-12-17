@@ -1,6 +1,6 @@
 // Package proactive implements Koto's main plugin: proactive text detection,
-// AI action triage, Ghost Edit with word diff, Living OS actions, Magic Ink
-// interactive WebView widgets, and Canvas UI.
+// split-button trigger, Ghost Edit with word diff, Living OS actions, and
+// Magic Ink interactive WebView widgets.
 package proactive
 
 import (
@@ -40,7 +40,6 @@ type workbenchTab int
 
 const (
 	tabRun workbenchTab = iota
-	tabRecipes
 	tabHistory
 )
 
@@ -62,9 +61,12 @@ var providerPresets = []providerPreset{
 // Option customizes Plugin construction (used in tests).
 type Option func(*Plugin)
 
-// WithPanel lets the canvas fit the shell panel to its content.
-func WithPanel(fit func(int, int)) Option {
-	return func(p *Plugin) { p.fitPanel = fit }
+// WithPanel gives the plugin the shell window and sizing callback.
+func WithPanel(win *mygo.Window, fit func(int, int)) Option {
+	return func(p *Plugin) {
+		p.panel = win
+		p.fitPanel = fit
+	}
 }
 
 // WithDesktop lets the user pin widgets to the desktop, in windows open makes.
@@ -77,7 +79,7 @@ func WithBridge(b platform.Bridge) Option {
 	return func(p *Plugin) { p.bridge = b }
 }
 
-// WithHeadless disables native tray surfaces even if mygo.App.IsReady().
+// WithHeadless disables native tray and trigger surfaces even if mygo.App.IsReady().
 func WithHeadless() Option {
 	return func(p *Plugin) { p.headless = true }
 }
@@ -100,16 +102,24 @@ type Plugin struct {
 	llmClient   *llm.Client
 	agentRunner *agent.Runner
 	headless    bool
+	panel       *mygo.Window
 	fitPanel    func(width, height int)
 	openDesk    proactive.OpenDesktopWindow // nil without a desktop
 
 	db *store.Store
 
 	// Persistent settings
-	setPreset  *kernel.Setting[string]
-	setBaseURL *kernel.Setting[string]
-	setModel   *kernel.Setting[string]
-	setDesk    *kernel.Setting[bool] // whether the desktop widgets show
+	setPreset         *kernel.Setting[string]
+	setBaseURL        *kernel.Setting[string]
+	setModel          *kernel.Setting[string]
+	setDesk           *kernel.Setting[bool]
+	setTrigger        *kernel.Setting[bool]
+	setAISuggest      *kernel.Setting[bool]
+	setDefaultReadOnly *kernel.Setting[string]
+	setDefaultEditable *kernel.Setting[string]
+	setLangA          *kernel.Setting[string]
+	setLangB          *kernel.Setting[string]
+	setIgnoredApps    *kernel.Setting[string]
 
 	// Secrets & provider UI state
 	apiKey          string
@@ -123,6 +133,8 @@ type Plugin struct {
 	secretTask      kernel.Task
 	customBaseDraft string
 	customModel     string
+	langADraft      string
+	langBDraft      string
 
 	// Catalog & history
 	actions       []proactive.Action
@@ -133,11 +145,27 @@ type Plugin struct {
 	histStarred   bool
 	histListState ui.ListState
 
-	// Canvas Run & AI Triage state
+	// Floating trigger & decision state
+	pillWin        *mygo.Window
+	dropWin        *mygo.Window
+	pillWidth      int
+	dropHeight     int
+	pillHovered    bool
+	dropdownOpen   bool
+	triggerPt      platform.Point
+	triggerUpward  bool
+	selection      proactive.SelectionContext
+	selSuggestions []proactive.Suggestion
+	pillPrimary    quickAction
+	aiPickID       string
+	decideTask     kernel.Task
+	dropAskDraft       string
+	replaceApplied     bool
+	panelOwnsSelection bool
+
+	// Canvas Run & Preview state
 	activeTab      workbenchTab
-	mode           canvasMode
 	viewSource     bool
-	expanded       bool
 	instruction    string
 	undoSource     string
 	runScope       *kernel.Scope
@@ -151,10 +179,6 @@ type Plugin struct {
 	inputText      string
 	lastInputHash  string
 	suggestions    []proactive.Suggestion
-	triaging       bool
-	triageErr      string
-	proposed       []proactive.ProposedAction
-	triageTask     kernel.Task
 	running        bool
 	outputText     string
 	outputErr      string
@@ -174,9 +198,7 @@ type Plugin struct {
 	deskTarget     string // the desktop widget being refined, or ""
 	wbMarkdownOpts markdown.Options
 
-	// Recipes editor state
-	recipeSearch  string
-	recipeCat     string
+	// Settings Quick Actions editor state
 	editing       bool
 	editIsNew     bool
 	editDraft     proactive.Action
@@ -210,7 +232,7 @@ func (*Plugin) Manifest() kernel.Manifest {
 		ID:          "proactive",
 		Title:       "Koto",
 		Locked:      true,
-		Description: "Proactive AI actions: Ghost Edit, Living OS Actions, and Magic Ink.",
+		Description: "Turn any selected text into useful actions.",
 		Requires:    []kernel.Named{shell.HostKey},
 	}
 }
@@ -228,7 +250,6 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		p.agentRunner = agent.NewRunner()
 	}
 	p.histListState.KeepOffset = true
-	p.recipeCat = "All"
 
 	dbPath := ":memory:"
 	if dir := p.host.DataDir(); dir != "" {
@@ -251,9 +272,18 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.setBaseURL = kernel.NewSetting(c, "base-url", llm.DefaultBaseURL)
 	p.setModel = kernel.NewSetting(c, "model", llm.DefaultModel)
 	p.setDesk = kernel.NewSetting(c, "desktop-widgets", true)
+	p.setTrigger = kernel.NewSetting(c, "selection-trigger", true)
+	p.setAISuggest = kernel.NewSetting(c, "ai-smart-suggest", false)
+	p.setDefaultReadOnly = kernel.NewSetting(c, "default-readonly-action", "translate")
+	p.setDefaultEditable = kernel.NewSetting(c, "default-editable-action", "rewrite")
+	p.setLangA = kernel.NewSetting(c, "translate-lang-a", "English")
+	p.setLangB = kernel.NewSetting(c, "translate-lang-b", "Vietnamese")
+	p.setIgnoredApps = kernel.NewSetting(c, "ignored-apps", "")
 
 	p.customBaseDraft = p.setBaseURL.Get()
 	p.customModel = p.setModel.Get()
+	p.langADraft = p.setLangA.Get()
+	p.langBDraft = p.setLangB.Get()
 	p.envKeyPresent = strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")) != ""
 
 	p.reloadActions()
@@ -270,7 +300,15 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		Grow:   true,
 		Render: p.stripView,
 	})
-	kernel.Contribute(c, settings.Sections, "proactive.provider", 10, settings.Section{
+	kernel.Contribute(c, settings.Sections, "proactive.actions", 5, settings.Section{
+		Title:  "Quick Actions",
+		Render: p.settingsActionsView,
+	})
+	kernel.Contribute(c, settings.Sections, "proactive.trigger", 10, settings.Section{
+		Title:  "Trigger & Smart Select",
+		Render: p.settingsTriggerView,
+	})
+	kernel.Contribute(c, settings.Sections, "proactive.provider", 15, settings.Section{
 		Title:  "AI Provider",
 		Render: p.settingsProviderView,
 	})
@@ -284,6 +322,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	if !p.headless && mygo.App.IsReady() {
 		c.Post(func() {
 			p.loadSecretKeyAsync()
+			p.initTriggerSurfaces()
 			p.initTray()
 			p.restoreDesktop()
 		})
@@ -293,6 +332,13 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 
 func (p *Plugin) registerCommands(c *kernel.Context) {
 	if p.bridge.SupportsNative() {
+		kernel.Contribute(c, kernel.Commands, "proactive.trigger", 1, kernel.Command{
+			Title:  "Trigger Koto",
+			Menu:   "Actions",
+			Keys:   []string{"cmd+shift+k"},
+			Global: "cmd+shift+k",
+			Run:    p.triggerFromShortcut,
+		})
 		kernel.Contribute(c, kernel.Commands, "proactive.ocr", 2, kernel.Command{
 			Title:  "Scan Screen (OCR)…",
 			Menu:   "Actions",
@@ -315,16 +361,6 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 		Keys:  []string{"cmd+enter"},
 		Run:   p.runWorkbenchCurrent,
 	})
-	kernel.Contribute(c, kernel.Commands, "proactive.propose", 4, kernel.Command{
-		Title: "Propose Smart Actions (AI)",
-		Menu:  "Actions",
-		Keys:  []string{"cmd+shift+p"},
-		Run: func() {
-			p.expanded = true
-			p.viewSource = p.hasOutcome() && !p.running
-			p.proposeSmartActions()
-		},
-	})
 	kernel.Contribute(c, kernel.Commands, "proactive.diff", 5, kernel.Command{
 		Title: "Toggle Word Diff",
 		Menu:  "Actions",
@@ -338,27 +374,22 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 		Run:   p.speakActive,
 	})
 	kernel.Contribute(c, kernel.Commands, "proactive.tab.run", 10, kernel.Command{
-		Title: "Proactive Canvas",
+		Title: "Actions",
 		Menu:  "View",
 		Keys:  []string{"cmd+1"},
 		Run:   func() { p.showTab(tabRun) },
 	})
-	kernel.Contribute(c, kernel.Commands, "proactive.tab.recipes", 11, kernel.Command{
-		Title: "Action Recipes",
-		Menu:  "View",
-		Keys:  []string{"cmd+2"},
-		Run:   func() { p.showTab(tabRecipes) },
-	})
-	kernel.Contribute(c, kernel.Commands, "proactive.tab.history", 12, kernel.Command{
+	kernel.Contribute(c, kernel.Commands, "proactive.tab.history", 11, kernel.Command{
 		Title: "History",
 		Menu:  "View",
-		Keys:  []string{"cmd+3"},
+		Keys:  []string{"cmd+2"},
 		Run:   func() { p.showTab(tabHistory) },
 	})
 }
 
 func (p *Plugin) cleanupRuntime() {
 	p.bridge.StopSpeaking()
+	p.closeTriggerSurfaces()
 	p.closeDesktop()
 	if p.wbWebView != nil {
 		p.wbWebView.Close()
@@ -370,8 +401,11 @@ func (p *Plugin) cleanupRuntime() {
 	}
 }
 
+// loadSecretKeyAsync reads the key in the Keychain, unless the environment has
+// one. macOS asks the user again for each build that reads it, so that a
+// development build is better off with OPENCODE_API_KEY.
 func (p *Plugin) loadSecretKeyAsync() {
-	if p.headless || !mygo.App.IsReady() {
+	if p.headless || p.envKeyPresent || !mygo.App.IsReady() {
 		return
 	}
 	kernel.Go(p.ctx, &p.secretTask, func(context.Context) (string, error) {
@@ -492,10 +526,6 @@ func (p *Plugin) refreshWorkbenchSuggestions() {
 		return
 	}
 	p.lastInputHash = p.inputText
-	p.triageTask.Cancel()
-	p.triaging = false
-	p.proposed = nil
-	p.triageErr = ""
 	sel := proactive.SelectionContext{
 		Text:   p.inputText,
 		Source: "canvas",
@@ -505,60 +535,13 @@ func (p *Plugin) refreshWorkbenchSuggestions() {
 
 func (p *Plugin) workbenchTitle() string {
 	switch p.activeTab {
-	case tabRecipes:
-		return "Recipes"
 	case tabHistory:
 		return "History"
 	case tabRun:
-		return "Actions"
+		return "Koto"
 	default:
-		return "Actions"
+		return "Koto"
 	}
-}
-
-func (p *Plugin) proposeSmartActions() {
-	text := strings.TrimSpace(p.inputText)
-	if text == "" {
-		return
-	}
-	p.triaging = true
-	p.triageErr = ""
-	p.proposed = nil
-
-	p.requestProposals(&p.triageTask, proactive.SelectionContext{Text: text, AppName: "macOS"}, func(list []proactive.ProposedAction, msg string) {
-		p.triaging = false
-		p.triageErr = msg
-		p.proposed = list
-	})
-}
-
-func (p *Plugin) requestProposals(task *kernel.Task, sel proactive.SelectionContext, done func([]proactive.ProposedAction, string)) {
-	msgs := BuildTriagePrompt(sel)
-	baseURL := p.setBaseURL.Get()
-	model := p.setModel.Get()
-	apiKey := p.effectiveAPIKey()
-	client := p.llmClient
-
-	kernel.Go(p.ctx, task, func(ctx context.Context) (string, error) {
-		out, _, err := client.Stream(ctx, llm.Request{
-			BaseURL:  baseURL,
-			APIKey:   apiKey,
-			Model:    model,
-			Messages: msgs,
-		}, nil)
-		return out, err
-	}, func(raw string, err error) {
-		if err != nil {
-			done(nil, friendlyLLMError(err))
-			return
-		}
-		list, ok := ParseProposedActions(raw)
-		if !ok {
-			done(nil, "Could not parse smart action proposals. Try again.")
-			return
-		}
-		done(list, "")
-	})
 }
 
 func (p *Plugin) openPath(task *kernel.Task, s proactive.Suggestion, done func(error)) {
@@ -672,6 +655,7 @@ func (p *Plugin) startScreenOCR() {
 		if strings.TrimSpace(text) == "" {
 			return
 		}
+		p.endSelection()
 		p.setSource(text)
 		p.showTab(tabRun)
 	})
@@ -720,10 +704,10 @@ func friendlyLLMError(err error) string {
 		return ""
 	}
 	if errors.Is(err, llm.ErrMissingKey) {
-		return "Missing API key. Add one in Settings -> AI Provider or set OPENCODE_API_KEY."
+		return "Missing API key. Add one in Settings → AI Provider or set OPENCODE_API_KEY."
 	}
 	if errors.Is(err, llm.ErrInvalidKey) {
-		return "Invalid API key. Check your key in Settings -> AI Provider."
+		return "Invalid API key. Check your key in Settings → AI Provider."
 	}
 	if errors.Is(err, context.Canceled) {
 		return "Cancelled."

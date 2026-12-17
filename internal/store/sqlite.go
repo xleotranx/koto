@@ -284,6 +284,21 @@ func (s *Store) DeleteAction(id string) error {
 	return err
 }
 
+// ReorderActions updates sort_order for each action ID in orderedIDs.
+func (s *Store) ReorderActions(orderedIDs []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for i, id := range orderedIDs {
+		if _, err := tx.Exec(`UPDATE actions SET sort_order = ? WHERE id = ?`, i, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // RecordUsage increments usage_count and updates last_used_at for an action.
 func (s *Store) RecordUsage(id string) error {
 	_, err := s.db.Exec(`UPDATE actions SET usage_count = usage_count + 1, last_used_at = ? WHERE id = ?`, time.Now().Unix(), id)

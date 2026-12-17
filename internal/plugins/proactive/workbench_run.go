@@ -20,6 +20,32 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (p *Plugin) setSourceForSelection(sel proactive.SelectionContext) {
+	p.cancelWorkbenchRun()
+	p.resetWorkbenchOutcome()
+	p.suggestions = nil
+	p.lastInputHash = ""
+	p.undoSource = ""
+	p.inputText = sel.Text
+	p.instruction = ""
+	p.selection = sel
+	p.replaceApplied = false
+}
+
+func (p *Plugin) runQuickAction(qa quickAction) {
+	if qa.Suggestion != nil {
+		p.runWorkbenchSuggestion(*qa.Suggestion)
+		return
+	}
+	if qa.Action != nil {
+		p.runWorkbenchAction(*qa.Action)
+		return
+	}
+	if act, ok := p.findAction(qa.ID); ok {
+		p.runWorkbenchAction(act)
+	}
+}
+
 func (p *Plugin) runWorkbenchCurrent() {
 	if p.running {
 		p.cancelWorkbenchRun()
@@ -31,39 +57,16 @@ func (p *Plugin) runWorkbenchCurrent() {
 		}
 		return
 	}
-	if !p.expanded {
-		if p.mode == ghost && strings.TrimSpace(p.instruction) != "" {
-			p.ask()
-			return
-		}
-		p.refreshWorkbenchSuggestions()
-		if actions := p.quickActions(); len(actions) > 0 {
-			actions[0].run()
-			return
-		}
+	if strings.TrimSpace(p.instruction) != "" {
+		p.ask()
+		return
 	}
-	if act, ok := p.findAction(p.selectedAction); ok {
-		p.runWorkbenchAction(act)
+	p.refreshWorkbenchSuggestions()
+	sel := p.selection
+	if sel.Text != p.inputText {
+		sel = proactive.SelectionContext{Text: p.inputText, Source: "canvas"}
 	}
-}
-
-func (p *Plugin) runProposedAction(pa proactive.ProposedAction) {
-	p.runWorkbenchAction(proposedAction(pa))
-}
-
-func proposedAction(pa proactive.ProposedAction) proactive.Action {
-	act := proactive.Action{
-		ID:         "proposed-" + strings.ToLower(strings.ReplaceAll(pa.Title, " ", "-")),
-		PresetID:   "magic-widget",
-		Name:       pa.Title,
-		Kind:       pa.Kind,
-		OutputMode: pa.OutputMode,
-		Prompt:     pa.Prompt,
-	}
-	if pa.Kind == proactive.ActionOS {
-		act.PresetID = "calendar-event"
-	}
-	return act
+	p.runQuickAction(p.resolveInstantAction(sel, p.suggestions))
 }
 
 func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
@@ -79,7 +82,7 @@ func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
 		p.cancelWorkbenchRun()
 		p.resetWorkbenchOutcome()
 		p.selectedAction = s.ActionID
-		p.activeTitle = s.Title
+		p.activeTitle = shortSuggestionLabel(s)
 		p.activeKind = proactive.ActionLocal
 		res, err := s.RunLocal(context.Background(), proactive.SelectionContext{Text: p.inputText, Source: "canvas"})
 		if err != nil {
@@ -88,12 +91,19 @@ func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {
 		}
 		p.outputText = res
 		p.diffSpans = detect.WordDiff(p.inputText, res)
-		p.recordHistory(proactive.Action{ID: s.ActionID, Name: s.Title, Kind: proactive.ActionLocal}, "Canvas", p.inputText, res, "local", 0)
+		p.recordHistory(proactive.Action{ID: s.ActionID, Name: p.activeTitle, Kind: proactive.ActionLocal}, p.sourceAppName(), p.inputText, res, "local", 0)
 		return
 	}
 	if act, ok := p.findAction(s.ActionID); ok {
 		p.runWorkbenchAction(act)
 	}
+}
+
+func (p *Plugin) sourceAppName() string {
+	if strings.TrimSpace(p.selection.AppName) != "" {
+		return p.selection.AppName
+	}
+	return "Koto"
 }
 
 func (p *Plugin) cancelWorkbenchRun() {
@@ -125,12 +135,13 @@ func (p *Plugin) resetWorkbenchOutcome() {
 	p.deskTarget = ""
 	p.conversation = nil
 	p.followupDraft = ""
+	p.replaceApplied = false
 }
 
 func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	text := strings.TrimSpace(p.inputText)
 	if text == "" {
-		p.outputErr = "Paste text or try an example first."
+		p.outputErr = "Select or paste text first."
 		return
 	}
 	p.cancelWorkbenchRun()
@@ -145,12 +156,20 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	p.activeKind = act.Kind
 	p.running = true
 
+	appName := p.sourceAppName()
 	if act.Kind == proactive.ActionAgent {
-		p.runWorkbenchAgent(scope, act, text)
+		p.runWorkbenchAgent(scope, act, text, appName)
 		return
 	}
 
-	sysPrompt := BuildSystemPrompt(act, "Koto", time.Now().Format("2006-01-02"))
+	langA, langB := "English", "Vietnamese"
+	if p.setLangA != nil && strings.TrimSpace(p.setLangA.Get()) != "" {
+		langA = p.setLangA.Get()
+	}
+	if p.setLangB != nil && strings.TrimSpace(p.setLangB.Get()) != "" {
+		langB = p.setLangB.Get()
+	}
+	sysPrompt := BuildSystemPromptWithLangs(act, appName, time.Now().Format("2006-01-02"), langA, langB)
 	msgs := BuildMessages(sysPrompt, text, nil)
 	p.conversation = msgs
 
@@ -200,13 +219,13 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 		p.autoCopyWorkbench(act)
 		_ = p.db.RecordUsage(act.ID)
 		p.reloadActions()
-		p.recordHistory(act, "Koto", text, p.outputText, model, res.ElapsedMs)
+		p.recordHistory(act, appName, text, p.outputText, model, res.ElapsedMs)
 	})
 }
 
 // runWorkbenchAgent shows only the outcome: what the agent says between its
 // tool calls is no result.
-func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, text string) {
+func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, text, appName string) {
 	model := act.ModelOverride
 	if strings.TrimSpace(model) == "" {
 		model = p.setModel.Get()
@@ -216,7 +235,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 	providerID := p.setPreset.Get()
 	runner := p.agentRunner
 	urls := p.allowedURLs(act, text)
-	sysPrompt := AgentSystemPrompt("Koto", time.Now().Format("2006-01-02"), act.Prompt)
+	sysPrompt := AgentSystemPrompt(appName, time.Now().Format("2006-01-02"), act.Prompt)
 
 	kernel.Go(scope, &p.runTask, func(ctx context.Context) (agent.Outcome, error) {
 		return runner.Run(ctx, agent.Request{
@@ -226,7 +245,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 			Model:        model,
 			SystemPrompt: sysPrompt,
 			UserText:     text,
-			AppName:      "Koto",
+			AppName:      appName,
 			Today:        time.Now().Format("2006-01-02"),
 			EnableTools:  true,
 			Files:        allowedFilePaths(text),
@@ -258,7 +277,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 		p.autoCopyWorkbench(act)
 		_ = p.db.RecordUsage(act.ID)
 		p.reloadActions()
-		p.recordAgentHistory(act, "Koto", text, model, out)
+		p.recordAgentHistory(act, appName, text, model, out)
 	})
 }
 
@@ -342,6 +361,27 @@ func (p *Plugin) runWorkbenchFollowup(instruction string) {
 			p.renderWorkbenchMagicInk(presetID, p.outputText, state)
 		}
 		p.autoCopyWorkbench(act)
+	})
+}
+
+func (p *Plugin) hasExternalReplaceTarget() bool {
+	return p.selection.Writable && p.selection.TargetID != 0 && p.inputText == p.selection.Text
+}
+
+func (p *Plugin) replaceExternalSelection() {
+	if !p.hasExternalReplaceTarget() || strings.TrimSpace(p.outputText) == "" {
+		return
+	}
+	if p.bridge.ReplaceText(p.selection.TargetID, p.selection.Text, p.outputText, false) {
+		p.replaceApplied = true
+		p.host.SetHidden(true)
+		return
+	}
+	_ = p.host.Copy(p.outputText)
+	p.host.Toast(ui.Toast{
+		Title:       "Couldn't replace in " + p.sourceAppName(),
+		Description: "Copied the result to clipboard instead.",
+		Type:        native.ToastInfo,
 	})
 }
 
