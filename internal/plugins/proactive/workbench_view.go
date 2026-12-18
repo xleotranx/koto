@@ -180,7 +180,7 @@ func (p *Plugin) renderOutcomeBody(c *ui.Context, pal native.Palette) {
 func (p *Plugin) renderInlineKeyRecovery(c *ui.Context, pal native.Palette) {
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Text(c, "Add your API key").FontSize(14).FontWeight(600).TextColor(pal.Text)
-		ui.Text(c, "Stored locally in macOS Keychain for "+p.setPreset.Get()+".").FontSize(12.5).TextColor(pal.Muted)
+		ui.Text(c, "Stored locally in "+secretStoreName()+" for "+p.setPreset.Get()+".").FontSize(12.5).TextColor(pal.Muted)
 		saveAndRetry := func() {
 			p.saveDraftAPIKey()
 			if strings.TrimSpace(p.effectiveAPIKey()) != "" && p.lastRunAction != nil {

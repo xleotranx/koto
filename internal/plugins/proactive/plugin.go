@@ -648,7 +648,7 @@ func (p *Plugin) testProviderConnection() {
 
 func (p *Plugin) startScreenOCR() {
 	if !p.bridge.SupportsNative() {
-		p.host.Toast(ui.Toast{Title: "Screen OCR is only available on macOS", Type: native.ToastInfo})
+		p.host.Toast(ui.Toast{Title: "Screen OCR is unavailable in this build", Type: native.ToastInfo})
 		return
 	}
 	bridge := p.bridge

@@ -10,5 +10,9 @@
     "infoPlist": {
       "NSAppleEventsUsageDescription": "Koto creates calendar events or opens links when you confirm a proactive action."
     }
+  },
+  "windows": {
+    "displayName": "Koto",
+    "installDirName": "Koto"
   }
 }

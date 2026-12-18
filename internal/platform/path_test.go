@@ -3,17 +3,23 @@ package platform
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestResolvePath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	file := filepath.Join(home, "note.txt")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, in := range []string{file, "~/note.txt"} {
+	inputs := []string{file, "~/note.txt"}
+	if runtime.GOOS == "windows" {
+		inputs = append(inputs, `~\note.txt`)
+	}
+	for _, in := range inputs {
 		if got, err := resolvePath(in); err != nil || got != file {
 			t.Errorf("resolvePath(%q) = %q, %v, want %q", in, got, err, file)
 		}

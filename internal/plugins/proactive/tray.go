@@ -1,6 +1,8 @@
 package proactive
 
 import (
+	"runtime"
+
 	kitsettings "github.com/xleotranx/wada-kit/contract/settings"
 
 	"github.com/egoist/mygo"
@@ -78,6 +80,13 @@ func (p *Plugin) initTray() {
 		Menu:           mygo.NewMenu(items),
 	})
 	if err == nil {
+		if runtime.GOOS == "windows" {
+			tray.OnClick(func() {
+				p.ctx.Post(func() {
+					p.showTab(tabRun)
+				})
+			})
+		}
 		p.tray = tray
 	}
 }

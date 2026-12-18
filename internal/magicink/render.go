@@ -209,7 +209,7 @@ func wrapSandboxHTML(fragment string, dark bool, state string) string {
 * { box-sizing: border-box; }
 body {
   margin: 0; padding: 14px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Text", sans-serif;
   font-size: 13px; line-height: 1.45;
   background: var(--bg); color: var(--text);
 }

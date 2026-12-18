@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	reFileLine = regexp.MustCompile(`^([~./A-Za-z0-9_\- ]+\.[A-Za-z0-9]{1,8})(?::(\d+))?(?::\d+)?$`)
+	reFileLine = regexp.MustCompile(`^((?:[A-Za-z]:[\\/])?[~.\\/A-Za-z0-9_\- ]+\.[A-Za-z0-9]{1,8})(?::(\d+))?(?::\d+)?$`)
 	reDateTime = regexp.MustCompile(`(?i)\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|\d{4}-\d{2}-\d{2}|\d{1,2}(:\d{2})?\s?(am|pm))\b`)
 	reCodeLike = regexp.MustCompile(`(\bfunc\b|\bconst\b|\bimport\b|\breturn\b|\bSELECT\b|\bERROR\b|\bException\b|=>|\{\s*\n)`)
 )
@@ -331,14 +331,28 @@ func FilePath(s string) (string, int, bool) {
 // isSinglePath tells a path from prose that mentions one. A path with spaces
 // has to start like one.
 func isSinglePath(p string) bool {
-	if !strings.Contains(p, "/") || strings.HasPrefix(p, "-") {
+	if strings.HasPrefix(p, "-") {
+		return false
+	}
+	hasDrive := len(p) >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) &&
+		p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	if !strings.ContainsAny(p, `/\`) && !hasDrive {
 		return false
 	}
 	if !strings.Contains(p, " ") {
-		return true
+		if hasDrive {
+			return !strings.Contains(p[2:], ":")
+		}
+		return !strings.Contains(p, ":")
 	}
-	rooted := false
-	for _, prefix := range []string{"/", "~/", "./", "../"} {
+	if hasDrive && strings.Contains(p[2:], ":") {
+		return false
+	}
+	if !hasDrive && strings.Contains(p, ":") {
+		return false
+	}
+	rooted := hasDrive
+	for _, prefix := range []string{"/", "~/", "./", "../", `~\`, `.\`, `..\`} {
 		rooted = rooted || strings.HasPrefix(p, prefix)
 		if strings.Contains(p, " "+prefix) {
 			return false

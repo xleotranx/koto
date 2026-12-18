@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"koto/internal/contract/proactive"
@@ -310,10 +311,12 @@ func (s *Store) ResetPreset(def proactive.Action) error {
 	return s.SaveAction(def)
 }
 
+var historySeq atomic.Uint64
+
 // AddHistory inserts a history entry and trims history beyond 1000 unstarred entries.
 func (s *Store) AddHistory(e HistoryEntry) error {
 	if e.ID == "" {
-		e.ID = fmt.Sprintf("h-%d", time.Now().UnixNano())
+		e.ID = fmt.Sprintf("h-%d-%d", time.Now().UnixNano(), historySeq.Add(1))
 	}
 	if e.CreatedAt == 0 {
 		e.CreatedAt = time.Now().UnixMilli()

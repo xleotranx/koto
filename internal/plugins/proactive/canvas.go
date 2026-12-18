@@ -273,7 +273,7 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 	}
 
 	ui.Column(c).FillWidth().Padding(0).Gap(0).Children(func() {
-		if p.bridge.SupportsNative() && p.setTrigger != nil && p.setTrigger.Get() && !p.accessibilityTrusted() {
+		if needsOSPermissions() && p.bridge.SupportsNative() && p.setTrigger != nil && p.setTrigger.Get() && !p.accessibilityTrusted() {
 			ui.Box(c).FillWidth().Padding(8, 12, 0, 12).Children(func() {
 				ui.Row(c).FillWidth().Padding(8, 10).Radius(10).Gap(10).AlignItems(ui.Center).
 					Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
@@ -377,7 +377,7 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 			ui.Spacer(c)
 
 			c.Key("footer:history")
-			hBtn := ui.ButtonBase(c).Label("History").Tooltip("History (⌘H)").Height(22).Padding(0, 6).Radius(6).Cursor(ui.CursorPointer)
+			hBtn := ui.ButtonBase(c).Label("History").Tooltip(historyShortcutTooltip()).Height(22).Padding(0, 6).Radius(6).Cursor(ui.CursorPointer)
 			if hBtn.Hovered() {
 				hBtn.Background(pal.Hover)
 			}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -144,8 +145,11 @@ func newFetchURLTool(st *toolState, allowedURLs []string) pigagent.AgentTool {
 }
 
 func expandHome(p string) string {
-	if strings.HasPrefix(p, "~/") {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil {
+			if p == "~" {
+				return home
+			}
 			return filepath.Join(home, p[2:])
 		}
 	}
@@ -153,12 +157,16 @@ func expandHome(p string) string {
 }
 
 func samePath(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb || (runtime.GOOS == "windows" && strings.EqualFold(ca, cb)) {
 		return true
 	}
 	aa, errA := filepath.Abs(a)
 	bb, errB := filepath.Abs(b)
-	return errA == nil && errB == nil && aa == bb
+	if errA != nil || errB != nil {
+		return false
+	}
+	return aa == bb || (runtime.GOOS == "windows" && strings.EqualFold(aa, bb))
 }
 
 func newReadFileTool(allowedFiles []string) pigagent.AgentTool {
@@ -296,7 +304,7 @@ func newCalendarTool(st *toolState) pigagent.AgentTool {
 		label: "Prepare Calendar Event",
 		schema: ai.ToolSchema{
 			Name:        "propose_calendar_event",
-			Description: "Prepare a 1-click confirmed Apple Calendar event card for the user.",
+			Description: "Prepare a 1-click confirmed Calendar event card for the user.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

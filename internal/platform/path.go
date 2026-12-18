@@ -11,12 +11,16 @@ import (
 // never starts with "-", so no command takes it for an option.
 func resolvePath(text string) (string, error) {
 	path := strings.TrimSpace(text)
-	if path == "~" || strings.HasPrefix(path, "~/") {
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		path = filepath.Join(home, path[1:])
+		if path == "~" {
+			path = home
+		} else {
+			path = filepath.Join(home, path[2:])
+		}
 	}
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("%s is a relative path: select its full path", path)

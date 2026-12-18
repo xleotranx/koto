@@ -50,7 +50,15 @@ func TestReadFileToolOnlyAllowsReferencedPaths(t *testing.T) {
 		t.Fatal("expected read_local_file when a path is referenced")
 	}
 
-	res, err := tool.Execute(context.Background(), "c1", json.RawMessage(`{"path":"`+allowedFile+`"}`), nil)
+	mustArgs := func(p string) json.RawMessage {
+		b, err := json.Marshal(map[string]string{"path": p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	res, err := tool.Execute(context.Background(), "c1", mustArgs(allowedFile), nil)
 	if err != nil {
 		t.Fatalf("allowed file read failed: %v", err)
 	}
@@ -58,17 +66,22 @@ func TestReadFileToolOnlyAllowsReferencedPaths(t *testing.T) {
 		t.Fatalf("unexpected output %q", got)
 	}
 
-	if _, err := tool.Execute(context.Background(), "c2", json.RawMessage(`{"path":"`+otherFile+`"}`), nil); err == nil {
+	if _, err := tool.Execute(context.Background(), "c2", mustArgs(otherFile), nil); err == nil {
 		t.Fatal("expected referenced path check to reject an unreferenced file")
 	}
 }
 
 func TestReadFileToolRejectsNonRegularFile(t *testing.T) {
-	tool := findTool(buildTools(&toolState{}, []string{"/dev/zero"}, nil), "read_local_file")
+	dir := t.TempDir()
+	tool := findTool(buildTools(&toolState{}, []string{dir}, nil), "read_local_file")
 	if tool == nil {
 		t.Fatal("expected read_local_file")
 	}
-	if _, err := tool.Execute(context.Background(), "c1", json.RawMessage(`{"path":"/dev/zero"}`), nil); err == nil {
+	args, err := json.Marshal(map[string]string{"path": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Execute(context.Background(), "c1", args, nil); err == nil {
 		t.Fatal("expected non-regular file to be rejected")
 	}
 }

@@ -132,7 +132,7 @@ func actionKindLabel(k proactive.ActionKind) string {
 	case proactive.ActionMagicInk:
 		return "Interactive Widget"
 	case proactive.ActionOS:
-		return "macOS Action"
+		return osActionLabel()
 	case proactive.ActionAgent:
 		return "Smart Agent"
 	case proactive.ActionLocal:
@@ -148,7 +148,7 @@ func actionKindFromLabel(label string) proactive.ActionKind {
 	switch label {
 	case "Interactive Widget":
 		return proactive.ActionMagicInk
-	case "macOS Action":
+	case "System Action", "macOS Action", "Windows Action":
 		return proactive.ActionOS
 	case "Smart Agent":
 		return proactive.ActionAgent
@@ -340,7 +340,7 @@ func (p *Plugin) renderActionEditorDialog(c *ui.Context, pal native.Palette) {
 						settingsLabel(c, pal, "Type")
 						kindLabel := actionKindLabel(d.Kind)
 						c.Key("ed:kind")
-						sel := ui.Select(c, &kindLabel, []string{"Text (AI)", "Interactive Widget", "macOS Action", "Smart Agent"}).FillWidth().Height(controlHeight)
+						sel := ui.Select(c, &kindLabel, []string{"Text (AI)", "Interactive Widget", osActionLabel(), "Smart Agent"}).FillWidth().Height(controlHeight)
 						sel.OnChange(func() { d.Kind = actionKindFromLabel(kindLabel) })
 					})
 					ui.Column(c).Width(0).Grow(1).Gap(6).Children(func() {
@@ -458,27 +458,29 @@ func (p *Plugin) settingsTriggerView(c *ui.Context) {
 
 	ui.Column(c).FillWidth().Gap(settingsGap).Children(func() {
 		if p.bridge.SupportsNative() {
-			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, "macOS Permissions").FontSize(13).FontWeight(600).TextColor(pal.Text)
-					ui.Text(c, "System Settings → Privacy & Security → Accessibility").FontSize(12).TextColor(pal.Muted)
+			if needsOSPermissions() {
+				ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, "macOS Permissions").FontSize(13).FontWeight(600).TextColor(pal.Text)
+						ui.Text(c, "System Settings → Privacy & Security → Accessibility").FontSize(12).TextColor(pal.Muted)
+					})
+					settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
+						p.accessibilityTrusted(), "Open System Settings", func() {
+							p.invalidatePermissions()
+							p.bridge.RequestAccessibility()
+						})
+					settingsPermissionRow(c, pal, "perm:ocr", "Screen Recording", "Required for Screen OCR",
+						p.screenCaptureTrusted(), "Open System Settings", func() {
+							p.invalidatePermissions()
+							p.bridge.RequestScreenCapture()
+						})
 				})
-				settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
-					p.accessibilityTrusted(), "Open System Settings", func() {
-						p.invalidatePermissions()
-						p.bridge.RequestAccessibility()
-					})
-				settingsPermissionRow(c, pal, "perm:ocr", "Screen Recording", "Required for Screen OCR",
-					p.screenCaptureTrusted(), "Open System Settings", func() {
-						p.invalidatePermissions()
-						p.bridge.RequestScreenCapture()
-					})
-			})
-			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+				ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+			}
 		} else {
 			ui.Box(c).FillWidth().Padding(10, 12).Radius(10).
 				Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, "Native macOS selection and permissions are unavailable in a non-CGo build (run with CGO_ENABLED=1).").
+				ui.Text(c, "Native selection and OS actions are unavailable in this build (run with native platform support).").
 					FontSize(12).TextColor(pal.Text)
 			})
 			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
@@ -504,7 +506,7 @@ func (p *Plugin) settingsTriggerView(c *ui.Context) {
 		ui.Row(c).FillWidth().Height(controlHeight).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "Global shortcut").FontSize(13).TextColor(pal.Text).Width(140)
 			ui.Box(c).Padding(3, 8).Radius(6).Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
-				ui.Text(c, "⌘⇧K").FontSize(12).FontWeight(600).TextColor(pal.Text)
+				ui.Text(c, triggerShortcutLabel()).FontSize(12).FontWeight(600).TextColor(pal.Text)
 			})
 			ui.Text(c, "Trigger on selection or open quick input").FontSize(12).TextColor(pal.Muted)
 		})
@@ -599,7 +601,7 @@ func (p *Plugin) settingsProviderView(c *ui.Context) {
 
 		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(fieldGap).Children(func() {
-				settingsLabel(c, pal, "API Key").Tooltip("Stored in macOS Keychain")
+				settingsLabel(c, pal, "API Key").Tooltip("Stored in " + secretStoreName())
 				if p.apiKey == "" && p.envKeyPresent {
 					ui.Box(c).Padding(2, 6).Radius(6).Background(pal.GreenBadge.Alpha(0.12)).Children(func() {
 						ui.Text(c, "env").FontSize(12).FontWeight(500).TextColor(pal.GreenBadge).Tooltip("Using OPENCODE_API_KEY")
@@ -677,11 +679,11 @@ func (p *Plugin) settingsGeneralView(c *ui.Context) {
 		// 2. Selection Pill, Permissions & Paused Apps
 		trigOn := p.setTrigger != nil && p.setTrigger.Get()
 		c.Key("set:trig")
-		settingsSwitch(c, pal, &trigOn, "Show pill on text selection (⌘⇧K)", func() {
+		settingsSwitch(c, pal, &trigOn, "Show pill on text selection ("+triggerShortcutLabel()+")", func() {
 			p.setSelectionTrigger(trigOn)
 		})
 
-		if p.bridge.SupportsNative() {
+		if needsOSPermissions() && p.bridge.SupportsNative() {
 			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
 				settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
 					p.accessibilityTrusted(), "Open System Settings", func() {

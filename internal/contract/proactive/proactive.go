@@ -23,7 +23,7 @@ const (
 	ActionAgent    ActionKind = "agent"    // Multi-step tool-calling Proactive Agent via PiG
 	ActionLocal    ActionKind = "local"    // Instant 0ms deterministic local transform
 	ActionMagicInk ActionKind = "magicink" // Interactive HTML/SVG/JS widget in WebView
-	ActionOS       ActionKind = "os"       // Proactive macOS action (Calendar, Open Path, etc.)
+	ActionOS       ActionKind = "os"       // Proactive OS action (Calendar, Open Path, etc.)
 )
 
 // OutputMode describes what the user can do with a completed text result.

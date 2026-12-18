@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/xleotranx/wada-kit/contract/shell"
@@ -73,7 +74,11 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 			SetTitle: win.SetTitle, SetMenu: mygo.App.SetMenu, SetTheme: mygo.Theme.SetSource,
 			SetVibrancy: func(on bool) {
 				if on {
-					win.SetVibrancy(mygo.VibrancyUnderWindow)
+					mat := mygo.VibrancyUnderWindow
+					if runtime.GOOS == "windows" {
+						mat = mygo.VibrancyAcrylic
+					}
+					win.SetVibrancy(mat)
 				} else {
 					win.SetVibrancy(mygo.VibrancyNone)
 				}

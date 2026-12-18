@@ -78,7 +78,7 @@ func DefaultActions() []proactive.Action {
 			ID:          "calendar-event",
 			PresetID:    "calendar-event",
 			Name:        "Add to Calendar",
-			Description: "Parse date, time & title for 1-click macOS Calendar creation",
+			Description: "Parse date, time & title for 1-click Calendar creation",
 			Category:    "Living Action",
 			Icon:        "calendar",
 			Kind:        proactive.ActionOS,
@@ -179,7 +179,7 @@ Assume the current date is {{today}} and default duration is 60 minutes if no en
 // AgentSystemPrompt guides the PiG Proactive Agent on tool usage.
 func AgentSystemPrompt(appName, today, customInstruction string) string {
 	if appName == "" {
-		appName = "macOS"
+		appName = defaultAgentAppName()
 	}
 	base := `You are Koto, a proactive desktop agent running inside ` + appName + `. Today is ` + today + `.
 Take the most helpful proactive action on the user's text using your tools when appropriate:
