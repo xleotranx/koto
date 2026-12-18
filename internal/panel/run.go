@@ -231,14 +231,14 @@ func fitWindow(win *mygo.Window) func(int, int) {
 		pending = true
 		win.Update(func() {
 			pending = false
-			b := win.Bounds()
+			b := win.ContentBounds()
 			area := mygo.Screen.DisplayNearestPoint(mygo.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}).WorkArea
 			if area.Width <= 0 || area.Height <= 0 {
 				return
 			}
 			next := fitBounds(b, area, width, height)
 			if next != b {
-				win.SetBounds(next)
+				win.SetContentBounds(next)
 			}
 		})
 	}

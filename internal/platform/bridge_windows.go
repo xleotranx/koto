@@ -882,7 +882,8 @@ func (b *windowsBridge) StartMouseMonitor(onSelect func(Point, bool, CapturedSel
 		defer close(monitorDone)
 
 		tid, _, _ := procGetCurrentThreadId.Call()
-		hhook, _, _ := procSetWindowsHookExW.Call(whMouseLL, mouseHookCB, 0, 0)
+		hMod, _, _ := procGetModuleHandleW.Call(0)
+		hhook, _, _ := procSetWindowsHookExW.Call(whMouseLL, mouseHookCB, hMod, 0)
 		if hhook == 0 {
 			ready <- 0
 			return
@@ -1001,7 +1002,7 @@ func (b *windowsBridge) runMouseEventWorker(events <-chan mouseEvent, captureReq
 					dx := float64(int(ev.pt.X)-int(downPt.X)) * 96 / float64(dpi)
 					dy := float64(int(ev.pt.Y)-int(downPt.Y)) * 96 / float64(dpi)
 					dt := ev.time - downTime
-					dragSel := (dx*dx+dy*dy >= 12.0*12.0) && dt >= 50 && dt <= 4500
+					dragSel := (dx*dx+dy*dy >= 12.0*12.0) && dt >= 50 && dt <= 10000
 
 					ux := float64(int(ev.pt.X)-int(lastUpPt.X)) * 96 / float64(dpi)
 					uy := float64(int(ev.pt.Y)-int(lastUpPt.Y)) * 96 / float64(dpi)
@@ -1031,7 +1032,7 @@ func (b *windowsBridge) runMouseEventWorker(events <-chan mouseEvent, captureReq
 func (b *windowsBridge) runCaptureWorker(jobs <-chan captureJob, done chan<- struct{}) {
 	defer close(done)
 	for job := range jobs {
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(45 * time.Millisecond)
 		if b.selGen.Load() != job.gen {
 			continue
 		}

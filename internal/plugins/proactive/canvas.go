@@ -74,7 +74,7 @@ func (p *Plugin) runView(c *ui.Context) {
 			if p.fitPanel != nil {
 				fit := p.fitPanel
 				inner.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-					fit(proactive.CompactPanelWidth, min(540, max(160, int(math.Ceil(float64(r.H))))))
+					fit(proactive.CompactPanelWidth, min(540, max(160, int(math.Ceil(float64(r.H)))+1)))
 				})
 			}
 			inner.Children(func() {
@@ -124,7 +124,7 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 					overhead = 88
 				}
 				body.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-					fit(proactive.CompactPanelWidth, min(560, max(200, int(math.Ceil(float64(r.H)))+overhead)))
+					fit(proactive.CompactPanelWidth, min(560, max(200, int(math.Ceil(float64(r.H)))+overhead+1)))
 				})
 			}
 			body.Children(func() {

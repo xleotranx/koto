@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	maxSingleClipBytes = 2 << 20 // 2 MiB
-	maxTotalClipBytes  = 4 << 20 // 4 MiB
+	maxSingleClipBytes = 16 << 20 // 16 MiB
+	maxTotalClipBytes  = 32 << 20 // 32 MiB
 	cfUnicodeText      = 13
 	gmemMoveable       = 0x0002
 
@@ -47,11 +47,11 @@ type inputEvent struct {
 }
 
 func openClipboardWithRetry() bool {
-	for range 5 {
+	for range 20 {
 		if r, _, _ := procOpenClipboard.Call(0); r != 0 {
 			return true
 		}
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	return false
 }
@@ -76,18 +76,6 @@ func isHGlobalClipFormat(format uint32) bool {
 	return format >= 0xC000
 }
 
-// isSynthesizedTextOrGDI reports formats Windows auto-synthesizes from
-// CF_UNICODETEXT or CF_DIB.
-func isSynthesizedTextOrGDI(format uint32) bool {
-	switch format {
-	case 2, // CF_BITMAP
-		9,  // CF_PALETTE
-		14: // CF_ENHMETAFILE
-		return true
-	}
-	return false
-}
-
 func backupClipboard() ([]savedClipFormat, bool) {
 	count, _, _ := procCountClipboardFormats.Call()
 	if count == 0 {
@@ -107,14 +95,11 @@ func backupClipboard() ([]savedClipFormat, bool) {
 			hasUnicode = true
 		}
 		if !isHGlobalClipFormat(f) {
-			if isSynthesizedTextOrGDI(f) {
-				continue
-			}
-			return nil, false
+			continue
 		}
 		hMem, _, _ := procGetClipboardData.Call(fmtID)
 		if hMem == 0 {
-			return nil, false
+			continue
 		}
 		sz, _, _ := procGlobalSize.Call(hMem)
 		if sz == 0 {
@@ -125,7 +110,7 @@ func backupClipboard() ([]savedClipFormat, bool) {
 		}
 		ptr, _, _ := procGlobalLock.Call(hMem)
 		if ptr == 0 {
-			return nil, false
+			continue
 		}
 		cp := make([]byte, int(sz))
 		copy(cp, unsafe.Slice((*byte)(nativePtr(ptr)), int(sz)))
@@ -246,11 +231,10 @@ func copyViaClipboard() string {
 		clipboardCopying.Store(false)
 		return ""
 	}
-	before := clipSeqNum()
 	saved, ok := backupClipboard()
-	afterBackup := clipSeqNum()
+	before := clipSeqNum()
 	procCloseClipboard.Call()
-	if !ok || afterBackup != before {
+	if !ok {
 		clipboardCopying.Store(false)
 		return ""
 	}
@@ -258,10 +242,10 @@ func copyViaClipboard() string {
 	sendCtrlC()
 
 	polls := [...]time.Duration{
-		1 * time.Millisecond, 1 * time.Millisecond, 2 * time.Millisecond,
-		3 * time.Millisecond, 4 * time.Millisecond, 5 * time.Millisecond,
-		8 * time.Millisecond, 10 * time.Millisecond, 12 * time.Millisecond,
-		14 * time.Millisecond,
+		1 * time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond,
+		5 * time.Millisecond, 8 * time.Millisecond, 10 * time.Millisecond,
+		15 * time.Millisecond, 20 * time.Millisecond, 25 * time.Millisecond,
+		30 * time.Millisecond, 40 * time.Millisecond, 60 * time.Millisecond,
 	}
 	for _, wait := range polls {
 		time.Sleep(wait)
