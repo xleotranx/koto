@@ -60,114 +60,120 @@ func (p *Plugin) currentOutput() panelOutput {
 	}
 }
 
-func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
-	out := p.currentOutput()
-	act, hasAct := p.findAction(out.actionID)
-	title := out.activeTitle
+func (p *Plugin) outcomeHeaderMeta(out panelOutput) (title string, kind proactive.ActionKind, act proactive.Action, hasAct bool) {
+	act, hasAct = p.findAction(out.actionID)
+	title = out.activeTitle
 	if title == "" && hasAct {
 		title = act.Name
 	}
 	if title == "" {
 		title = "Outcome"
 	}
-	kind := out.activeKind
+	kind = out.activeKind
 	if kind == "" && hasAct {
 		kind = act.Kind
 	}
+	return title, kind, act, hasAct
+}
 
-	ui.Column(c).FillWidth().Children(func() {
-		// Minimal Top Row
-		ui.Row(c).FillWidth().Height(40).Padding(0, 12).AlignItems(ui.Center).Gap(8).Children(func() {
-			c.Key("wb-back")
-			iconButton(c, pal, "Back", iconBack(), native.ButtonGhost, func() { p.viewSource = true })
-			if hasAct {
-				ui.Icon(c, actionIcon(act.Icon)).Width(14).Height(14).TextColor(pal.Orange)
-			} else {
-				ui.Icon(c, iconSparkles()).Width(14).Height(14).TextColor(pal.Orange)
+func (p *Plugin) renderOutcomeHeader(c *ui.Context, pal native.Palette) {
+	out := p.currentOutput()
+	title, kind, act, hasAct := p.outcomeHeaderMeta(out)
+
+	ui.Row(c).FillWidth().Height(40).Shrink(0).Padding(0, 12).AlignItems(ui.Center).Gap(8).DragWindow().Children(func() {
+		c.Key("wb-back")
+		iconButton(c, pal, "Back", iconBack(), native.ButtonGhost, func() { p.viewSource = true })
+		if hasAct {
+			ui.Icon(c, actionIcon(act.Icon)).Width(14).Height(14).TextColor(pal.Orange)
+		} else {
+			ui.Icon(c, iconSparkles()).Width(14).Height(14).TextColor(pal.Orange)
+		}
+		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine().Shrink(1).MinWidth(0)
+		switch {
+		case out.running:
+			status := "Streaming…"
+			if kind == proactive.ActionMagicInk {
+				status = "Building widget…"
 			}
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine().Shrink(1).MinWidth(0)
-			switch {
-			case out.running:
-				status := "Streaming…"
-				if kind == proactive.ActionMagicInk {
-					status = "Building widget…"
-				}
-				ui.Text(c, status).FontSize(11.5).TextColor(pal.Orange)
-			case kind == proactive.ActionLocal && out.outputErr == "":
-				ui.Box(c).Padding(1, 6).Radius(999).Background(pal.GreenBadge.Alpha(0.12)).Children(func() {
-					ui.Text(c, "0 ms").FontSize(10.5).FontWeight(600).TextColor(pal.GreenBadge)
+			ui.Text(c, status).FontSize(11.5).TextColor(pal.Orange)
+		case kind == proactive.ActionLocal && out.outputErr == "":
+			ui.Box(c).Padding(1, 6).Radius(999).Background(pal.GreenBadge.Alpha(0.12)).Children(func() {
+				ui.Text(c, "0 ms").FontSize(10.5).FontWeight(600).TextColor(pal.GreenBadge)
+			})
+		case out.elapsedMs > 0:
+			ui.Text(c, formatElapsed(out.elapsedMs)).FontSize(11.5).TextColor(pal.Muted)
+		}
+		ui.Spacer(c)
+
+		if p.openDesk != nil && !out.running && out.webView != nil && out.widget != "" {
+			c.Key("wb-desktop")
+			label := "Pin to Desktop"
+			if slices.ContainsFunc(p.desk, func(d *deskWidget) bool { return d.ID == out.deskTarget }) {
+				label = "Update on Desktop"
+			}
+			native.Button(c, label, native.ButtonSecondary).Height(24).OnClick(func() {
+				p.pinWidget(title, out.widget, out.input, out.state, out.deskTarget, out.webView)
+			})
+		}
+		if !out.running && out.outputText != "" && len(out.diffSpans) > 0 &&
+			kind != proactive.ActionMagicInk && kind != proactive.ActionLocal && !out.hasCalendar {
+			c.Key("wb-diff")
+			variant := native.ButtonGhost
+			if *out.showDiff {
+				variant = native.ButtonSecondary
+			}
+			native.Button(c, "Diff", variant).Height(24).Padding(0, 8).
+				Tooltip("Toggle word diff (D)").
+				OnClick(func() { *out.showDiff = !*out.showDiff })
+		}
+	})
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.Hairline)
+}
+
+func (p *Plugin) renderOutcomeBody(c *ui.Context, pal native.Palette) {
+	out := p.currentOutput()
+	_, kind, _, _ := p.outcomeHeaderMeta(out)
+
+	// Direct Result Body (no nested card inside the glass sheet)
+	ui.Column(c).FillWidth().Padding(16, 18).Gap(10).Children(func() {
+		if p.outputNeedsKey {
+			p.renderInlineKeyRecovery(c, pal)
+			return
+		}
+		if out.outputErr != "" {
+			ui.Text(c, out.outputErr).FontSize(13).TextColor(pal.Danger)
+			if p.lastRunAction != nil {
+				c.Key("wb-retry")
+				native.Button(c, "Retry", native.ButtonSecondary).Height(28).OnClick(func() {
+					p.runWorkbenchAction(*p.lastRunAction)
 				})
-			case out.elapsedMs > 0:
-				ui.Text(c, formatElapsed(out.elapsedMs)).FontSize(11.5).TextColor(pal.Muted)
 			}
-			ui.Spacer(c)
+			return
+		}
 
-			if p.openDesk != nil && !out.running && out.webView != nil && out.widget != "" {
-				c.Key("wb-desktop")
-				label := "Pin to Desktop"
-				if slices.ContainsFunc(p.desk, func(d *deskWidget) bool { return d.ID == out.deskTarget }) {
-					label = "Update on Desktop"
-				}
-				native.Button(c, label, native.ButtonSecondary).Height(24).OnClick(func() {
-					p.pinWidget(title, out.widget, out.input, out.state, out.deskTarget, out.webView)
-				})
-			}
-			if !out.running && out.outputText != "" && len(out.diffSpans) > 0 &&
-				kind != proactive.ActionMagicInk && kind != proactive.ActionLocal && !out.hasCalendar {
-				c.Key("wb-diff")
-				variant := native.ButtonGhost
-				if *out.showDiff {
-					variant = native.ButtonSecondary
-				}
-				native.Button(c, "Diff", variant).Height(24).Padding(0, 8).
-					Tooltip("Toggle word diff (D)").
-					OnClick(func() { *out.showDiff = !*out.showDiff })
-			}
-		})
-
-		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
-
-		// Direct Result Body (no nested card inside the glass sheet)
-		ui.Column(c).FillWidth().Padding(16, 18).Gap(10).Children(func() {
-			if p.outputNeedsKey {
-				p.renderInlineKeyRecovery(c, pal)
-				return
-			}
-			if out.outputErr != "" {
-				ui.Text(c, out.outputErr).FontSize(13).TextColor(pal.Danger)
-				if p.lastRunAction != nil {
-					c.Key("wb-retry")
-					native.Button(c, "Retry", native.ButtonSecondary).Height(28).OnClick(func() {
-						p.runWorkbenchAction(*p.lastRunAction)
-					})
-				}
-				return
-			}
-
-			if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget {
-				c.Key("wb-magicink-wv")
-				out.webView.Show(c).FillWidth().Height(300)
-				if out.outputText != "" && out.outputText != out.widget { // the agent's words, or its rewrite
-					renderMarkdown(c, pal, out)
-				}
-			} else if out.hasCalendar {
-				p.renderCalendarCard(c, pal, &p.calendarDraft, out.calendarSaved, out.calendarErr, out.confirm)
-			} else if kind == proactive.ActionMagicInk {
-				if !out.running && out.outputText != "" {
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "Couldn’t render the widget preview.").FontSize(13).TextColor(pal.Muted).Width(0).Grow(1)
-						c.Key("wb-rawcopy")
-						native.Button(c, "Copy raw", native.ButtonSecondary).Height(26).OnClick(func() {
-							out.copy(out.outputText)
-						})
-					})
-				}
-			} else if *out.showDiff && len(out.diffSpans) > 0 {
-				renderWordDiff(c, pal, out.diffSpans)
-			} else if out.outputText != "" {
+		if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget {
+			c.Key("wb-magicink-wv")
+			out.webView.Show(c).FillWidth().Height(300)
+			if out.outputText != "" && out.outputText != out.widget { // the agent's words, or its rewrite
 				renderMarkdown(c, pal, out)
 			}
-		})
+		} else if out.hasCalendar {
+			p.renderCalendarCard(c, pal, &p.calendarDraft, out.calendarSaved, out.calendarErr, out.confirm)
+		} else if kind == proactive.ActionMagicInk {
+			if !out.running && out.outputText != "" {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "Couldn’t render the widget preview.").FontSize(13).TextColor(pal.Muted).Width(0).Grow(1)
+					c.Key("wb-rawcopy")
+					native.Button(c, "Copy raw", native.ButtonSecondary).Height(26).OnClick(func() {
+						out.copy(out.outputText)
+					})
+				})
+			}
+		} else if *out.showDiff && len(out.diffSpans) > 0 {
+			renderWordDiff(c, pal, out.diffSpans)
+		} else if out.outputText != "" {
+			renderMarkdown(c, pal, out)
+		}
 	})
 }
 
@@ -296,54 +302,64 @@ func renderWordDiff(c *ui.Context, pal native.Palette, spans []detect.DiffSpan) 
 
 func (p *Plugin) historyView(c *ui.Context) {
 	pal := native.PaletteFor(c)
-	ui.Column(c).Fill().Padding(10, 14, 14, 14).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			c.Key("hist:search")
-			qBox := native.TextBox(c, &p.histQuery, native.TextBoxOptions{LeadingIcon: iconSearch()}).
-				Width(0).Grow(1).Height(30).Placeholder("Search history…")
-			qBox.OnChange(p.reloadHistory)
-
-			c.Key("hist:star")
-			native.Choice(c, "Starred", p.histStarred, func() {
-				p.histStarred = !p.histStarred
-				p.reloadHistory()
-			})
-
-			c.Key("hist:clear")
-			iconButton(c, pal, "Clear unstarred", iconTrash(), native.ButtonGhost, func() {
-				_ = p.db.ClearHistory(false)
-				p.reloadHistory()
-			})
+	ui.Column(c).Fill().Padding(0).Gap(0).Children(func() {
+		ui.Row(c).FillWidth().Height(40).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
+			c.Key("hist:back")
+			iconButton(c, pal, "Back", iconBack(), native.ButtonGhost, func() { p.showTab(tabRun) })
+			ui.Text(c, "History").FontSize(13.5).FontWeight(600).TextColor(pal.Text)
+			ui.Spacer(c)
 		})
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.Hairline)
 
-		if len(p.histActions) > 1 {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				c.Key("hist:filter")
-				labels, ids := p.historyFilters()
-				label := labels[max(0, slices.Index(ids, p.histFilter))]
-				fSel := ui.Select(c, &label, labels).Height(28)
-				fSel.OnChange(func() {
-					p.histFilter = ids[max(0, slices.Index(labels, label))]
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(10, 14, 14, 14).Gap(10).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				c.Key("hist:search")
+				qBox := native.TextBox(c, &p.histQuery, native.TextBoxOptions{LeadingIcon: iconSearch()}).
+					Width(0).Grow(1).Height(30).Placeholder("Search history…")
+				qBox.OnChange(p.reloadHistory)
+
+				c.Key("hist:star")
+				native.Choice(c, "Starred", p.histStarred, func() {
+					p.histStarred = !p.histStarred
 					p.reloadHistory()
 				})
-				ui.Spacer(c)
-			})
-		}
 
-		if len(p.history) == 0 {
-			ui.Column(c).Fill().Center().Gap(4).Children(func() {
-				ui.Text(c, "No recent runs yet").FontSize(13.5).FontWeight(500).TextColor(pal.Text)
-				ui.Text(c, "Actions you run will appear here.").FontSize(12).TextColor(pal.Muted)
+				c.Key("hist:clear")
+				iconButton(c, pal, "Clear unstarred", iconTrash(), native.ButtonGhost, func() {
+					_ = p.db.ClearHistory(false)
+					p.reloadHistory()
+				})
 			})
-			return
-		}
 
-		c.Key("hist:list")
-		ui.List(c, &p.histListState, len(p.history)).Fill().Gap(6).
-			ItemKey(func(i int) any { return p.history[i].ID }).
-			Rows(func(row ui.ListRow) {
-				p.renderHistoryRow(row.Context, pal, p.history[row.Index])
-			})
+			if len(p.histActions) > 1 {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					c.Key("hist:filter")
+					labels, ids := p.historyFilters()
+					label := labels[max(0, slices.Index(ids, p.histFilter))]
+					fSel := ui.Select(c, &label, labels).Height(28)
+					fSel.OnChange(func() {
+						p.histFilter = ids[max(0, slices.Index(labels, label))]
+						p.reloadHistory()
+					})
+					ui.Spacer(c)
+				})
+			}
+
+			if len(p.history) == 0 {
+				ui.Column(c).Fill().Center().Gap(4).Children(func() {
+					ui.Text(c, "No recent runs yet").FontSize(13.5).FontWeight(500).TextColor(pal.Text)
+					ui.Text(c, "Actions you run will appear here.").FontSize(12).TextColor(pal.Muted)
+				})
+				return
+			}
+
+			c.Key("hist:list")
+			ui.List(c, &p.histListState, len(p.history)).Fill().Gap(6).
+				ItemKey(func(i int) any { return p.history[i].ID }).
+				Rows(func(row ui.ListRow) {
+					p.renderHistoryRow(row.Context, pal, p.history[row.Index])
+				})
+		})
 	})
 }
 

@@ -64,22 +64,22 @@ func (p *Plugin) runView(c *ui.Context) {
 	pal := native.PaletteFor(c)
 	p.refreshWorkbenchSuggestions()
 	result := p.hasOutcome() && !p.viewSource
-	ui.Scroll(c.Key("wb-run")).Fill().Children(func() {
-		content := ui.Column(c.Key("panel-body")).FillWidth()
-		if p.fitPanel != nil {
-			// Measure the intrinsic content inside the scroll view, including the
-			// shell's drag strip and bottom inset.
-			fit := p.fitPanel
-			content.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-				fit(proactive.CompactPanelWidth, min(680, int(math.Ceil(float64(r.H)))+44))
-			})
+	ui.Column(c.Key("panel-body")).Fill().Children(func() {
+		if result {
+			p.outcomeView(c, pal)
+			return
 		}
-		content.Children(func() {
-			if result {
-				p.outcomeView(c, pal)
-				return
+		ui.Scroll(c.Key("wb-src-scroll")).Fill().Children(func() {
+			inner := ui.Column(c.Key("src-body-measure")).FillWidth()
+			if p.fitPanel != nil {
+				fit := p.fitPanel
+				inner.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+					fit(proactive.CompactPanelWidth, min(540, max(160, int(math.Ceil(float64(r.H))))))
+				})
 			}
-			p.sourceView(c, pal)
+			inner.Children(func() {
+				p.sourceView(c, pal)
+			})
 		})
 	})
 }
@@ -111,19 +111,34 @@ func (p *Plugin) applyOutcomePrimary() {
 }
 
 func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
-	ui.Column(c).FillWidth().Children(func() {
-		p.renderOutput(c, pal)
+	showBottom := !p.outputNeedsKey && (!p.hasCalendar || p.running)
+	ui.Column(c).Fill().Children(func() {
+		p.renderOutcomeHeader(c, pal)
 
-		if p.outputNeedsKey {
+		ui.Scroll(c.Key("wb-out-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			body := ui.Column(c.Key("out-body-measure")).FillWidth()
+			if p.fitPanel != nil {
+				fit := p.fitPanel
+				overhead := 41
+				if showBottom {
+					overhead = 88
+				}
+				body.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+					fit(proactive.CompactPanelWidth, min(560, max(200, int(math.Ceil(float64(r.H)))+overhead)))
+				})
+			}
+			body.Children(func() {
+				p.renderOutcomeBody(c, pal)
+			})
+		})
+
+		if !showBottom {
 			return
 		}
-		if p.hasCalendar && !p.running {
-			return
-		}
 
-		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.Hairline)
 		followFocused := false
-		ui.Row(c).FillWidth().Height(46).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			if p.running {
 				ui.Spacer(c)
 				iconButton(c, pal, "Stop", iconStop(), native.ButtonSecondary, p.cancelWorkbenchRun)
@@ -201,7 +216,8 @@ func (p *Plugin) showTab(tab workbenchTab) {
 	p.host.SetHidden(false)
 }
 
-// The shell's draggable strip is the panel header on every page.
+// stripView handles window shortcuts and renders the header on Settings.
+// The popup page clips the shell header away and owns its own chrome.
 func (p *Plugin) stripView(c *ui.Context) {
 	pal := native.PaletteFor(c)
 	page := p.host.Page()
@@ -221,20 +237,14 @@ func (p *Plugin) stripView(c *ui.Context) {
 		}
 	}
 	if page != workbenchPageID && p.fitPanel != nil {
-		p.fitPanel(proactive.PanelWidth, 600)
+		p.fitPanel(proactive.PanelWidth, 620)
 	} else if page == workbenchPageID && p.activeTab == tabHistory && p.fitPanel != nil {
-		p.fitPanel(proactive.CompactPanelWidth, 540)
+		p.fitPanel(proactive.CompactPanelWidth, 520)
+	}
+	if page == workbenchPageID {
+		return
 	}
 	ui.Row(c).Fill().Gap(6).AlignItems(ui.Center).Children(func() {
-		if main {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconKoto()).Width(15).Height(15).TextColor(pal.Orange)
-				ui.Text(c, "Koto").FontSize(12.5).FontWeight(600).TextColor(pal.Muted)
-			})
-			ui.Spacer(c)
-			return
-		}
-
 		c.Key("strip:back")
 		back := native.Button(c, "", native.ButtonGhost).Label("Back").Tooltip("Back to Koto (Esc)").Height(28).Padding(0, 8).Center().Shrink(0)
 		back.Children(func() {
@@ -245,11 +255,7 @@ func (p *Plugin) stripView(c *ui.Context) {
 		})
 		back.OnClick(func() { p.showTab(tabRun) })
 
-		title := "Settings"
-		if p.activeTab == tabHistory && page == workbenchPageID {
-			title = "History"
-		}
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Muted)
+		ui.Text(c, "Settings").FontSize(13).FontWeight(600).TextColor(pal.Muted)
 		ui.Spacer(c)
 	})
 }
@@ -362,7 +368,7 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 
 		// Whisper Footer
 		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
-		ui.Row(c).FillWidth().Height(32).Padding(0, 12).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(32).Padding(0, 12).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
 			hint := "↵ Continue  ·  Esc"
 			if hasText {
 				hint = "↵ Run  ·  ↑↓ Move  ·  1–5  ·  Esc"
@@ -400,7 +406,7 @@ func (p *Plugin) runPickerChoice(chosen quickAction) {
 
 func (p *Plugin) renderContextStrip(c *ui.Context, pal native.Palette, text *string, setSource func(string)) {
 	ui.Column(c).FillWidth().Padding(9, 14, 8, 14).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
 			srcLabel := "Source"
 			if p.selection.AppName != "" && p.selection.Text == *text {
 				srcLabel = p.selection.AppName

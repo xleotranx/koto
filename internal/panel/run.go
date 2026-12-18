@@ -38,11 +38,30 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 
 	mygo.App.WhenReady(func() {
 		var s *kit.Shell
+		isPopup := func() bool {
+			if s == nil {
+				return true
+			}
+			if host, ok := kernel.Use(s.Kernel, shell.HostKey); ok {
+				return host.Page() == "proactive.workbench"
+			}
+			return true
+		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "Koto", Width: proactive.CompactPanelWidth, Height: 340, MinWidth: proactive.CompactPanelWidth, MinHeight: 160,
 			Panel: true, Frameless: true, Transparent: true, CornerRadius: 16,
-			AlwaysOnTop: true, DisableResize: true,
+			AlwaysOnTop: true, DisableResize: false,
 			Content: ui.View(func(c *ui.Context) {
+				if isPopup() {
+					// Clip wada-kit/shell's 40px top strip and 8px outer gutter so the
+					// Whisper Sheet fills the popup window edge-to-edge.
+					ui.Box(c).Fill().Clip().Children(func() {
+						ui.Box(c).Absolute().Top(-40).Left(-8).Right(-8).Bottom(-8).Children(func() {
+							s.View(c)
+						})
+					})
+					return
+				}
 				s.View(c)
 			}),
 		})
@@ -92,7 +111,7 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 		}
 		if !store.hasBackdrop {
 			if host, ok := kernel.Use(s.Kernel, shell.HostKey); ok {
-				host.SetBackdrop("glass")
+				host.SetBackdrop("frosted")
 			}
 		}
 		if store.loadErr != nil {
@@ -123,6 +142,11 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting {
 				e.PreventDefault()
+				win.Hide()
+			}
+		})
+		win.OnBlur(func() {
+			if env("CAPTURE") == "" && isPopup() && win.IsVisible() {
 				win.Hide()
 			}
 		})

@@ -11,7 +11,7 @@ import (
 // PanelWidth is the standard width of Koto's panel for settings and history,
 // while CompactPanelWidth is used for the streamlined Actions & Preview card.
 const (
-	PanelWidth        = 600
+	PanelWidth        = 860
 	CompactPanelWidth = 460
 )
 
