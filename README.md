@@ -12,6 +12,8 @@ Koto is a native desktop utility that turns the text you select into action — 
 
 Bring your own AI key (OpenCode Go, OpenAI, OpenRouter, or a local Ollama model). Your key stays in Windows Credential Manager. Deterministic actions like JSON, links, Base64, and file paths run locally.
 
+This first build is unsigned, so Windows SmartScreen may ask you to confirm it (`More info → Run anyway`).
+
 ## What it does
 
 - **Ghost Edit** — rewrite, shorten, or translate in place. Watch changes stream in with a word-level diff, then Replace safely.
