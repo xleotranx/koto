@@ -16,6 +16,13 @@ macOS build is coming soon.
 
 This first build is unsigned, so Windows SmartScreen may ask you to confirm it (`More info → Run anyway`).
 
+## Code signing policy
+
+Future releases are signed through [SignPath Foundation](https://signpath.org). Version 0.1.0 is unsigned.
+
+- [Code signing policy](https://xleotranx.github.io/koto/code-signing.html)
+- [Privacy policy](https://xleotranx.github.io/koto/privacy.html)
+
 ## What it does
 
 - **Ghost Edit** — rewrite, shorten, or translate in place. Watch changes stream in with a word-level diff, then Replace safely.

@@ -690,7 +690,8 @@ kbd {
 
 .site-footer nav {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 8px 18px;
 }
 
 .site-footer nav a {
@@ -701,6 +702,123 @@ kbd {
 
 .site-footer nav a:hover {
   color: var(--ink);
+}
+
+.inline-link {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.inline-link:hover {
+  color: var(--ink);
+}
+
+/* Policy pages */
+
+.policy {
+  max-width: 780px;
+  padding-block: clamp(40px, 7vw, 80px) 12px;
+}
+
+.policy-kicker {
+  margin: 0 0 12px;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.policy h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 5.5vw, 3.8rem);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.policy-lede {
+  margin: 18px 0 0 !important;
+  max-width: 34em;
+  color: var(--muted);
+  font-size: clamp(1.05rem, 1.6vw, 1.18rem) !important;
+  line-height: 1.55 !important;
+}
+
+.policy h2 {
+  margin: 36px 0 10px;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.policy p,
+.policy li {
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.policy p {
+  margin: 0 0 12px;
+  text-wrap: pretty;
+}
+
+.policy ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.policy strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.policy a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.policy a:hover {
+  color: var(--ink);
+}
+
+.policy code {
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--well);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.policy-callout {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink) !important;
+  font-weight: 500;
+}
+
+.policy-updated {
+  margin-top: 36px !important;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  color: var(--faint) !important;
+  font-size: 13px !important;
 }
 
 /* 404 */

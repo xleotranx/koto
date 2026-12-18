@@ -1,0 +1,90 @@
+name: Release
+
+# Signed Windows releases through SignPath Foundation (free for OSS).
+#
+# One-time setup after SignPath approval (https://signpath.org/apply):
+#   1. In SignPath.io, create project `koto` with an Authenticode artifact
+#      configuration for the installer .exe and a `release-signing` policy using
+#      the GitHub.com trusted build system, origin verification, and manual approval.
+#   2. Add repository secret SIGNPATH_API_TOKEN with a SignPath API token.
+#   3. Add repository variable SIGNPATH_ORGANIZATION_ID with the SignPath org ID.
+#      Optional variables: SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG.
+#
+# Run by pushing a version tag (e.g. v0.1.1) or manually via workflow_dispatch.
+# The signed installer is available as the `koto-installer-signed` workflow artifact;
+# attach it to the GitHub Release after reviewing the signature.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build-and-sign:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows installer
+        id: build
+        shell: pwsh
+        env:
+          GOWORK: "off"
+          CGO_ENABLED: "1"
+        run: |
+          go tool mygo build
+          $installer = Get-ChildItem build/windows-amd64/koto-setup-*-amd64.exe | Select-Object -First 1
+          if (-not $installer) { throw "Installer not found under build/windows-amd64" }
+          "installer=$($installer.FullName)" >> $env:GITHUB_OUTPUT
+          "installer_name=$($installer.Name)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload unsigned installer
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: koto-installer-unsigned
+          path: ${{ steps.build.outputs.installer }}
+          archive: false
+
+      - name: Sign installer with SignPath
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'koto' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+          skip-decompress: true
+
+      - name: Verify signature
+        id: verify
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem dist/signed -Recurse -Filter '*.exe' | Select-Object -First 1
+          if (-not $signed) { throw "Signed installer not found under dist/signed" }
+          $sig = Get-AuthenticodeSignature $signed.FullName
+          $sig | Format-List Status, StatusMessage, SignerCertificate
+          if ($sig.Status -ne 'Valid') { throw "Installer signature is $($sig.Status)" }
+          "signed=$($signed.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload signed installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: koto-installer-signed
+          path: ${{ steps.verify.outputs.signed }}
+          archive: false

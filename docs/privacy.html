@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy — Koto</title>
+  <meta name="description" content="What Koto stores locally and what it sends to the AI providers you choose.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fbf7f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191713" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://xleotranx.github.io/koto/privacy.html">
+  <link rel="icon" type="image/png" href="assets/favicon-64.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header wrap">
+    <a class="brand" href="./" aria-label="Koto home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 26Q0 9 10 5Q13 19 2 26M6 27Q13 5 27 3Q26 19 6 27M11 28Q20 19 31 19Q27 30 11 28"/></svg>
+      <span>Koto</span>
+    </a>
+  </header>
+
+  <main class="policy wrap">
+    <p class="policy-kicker">Trust</p>
+    <h1>Privacy policy</h1>
+    <p class="policy-lede">Koto runs on your computer. Here is exactly what stays there and what leaves it.</p>
+
+    <section>
+      <h2>The short version</h2>
+      <p>Koto has no accounts, analytics, telemetry, or ads. It contacts only the AI provider you configure and the URLs or files you explicitly ask it to process.</p>
+    </section>
+
+    <section>
+      <h2>Data stored on your device</h2>
+      <ul>
+        <li>Settings, your action catalog, run history, and pinned desktop widgets are stored locally in SQLite in Koto’s user config folder (<code>%AppData%\koto</code> on Windows).</li>
+        <li>Your API key is stored in Windows Credential Manager (or macOS Keychain) when entered in Settings. If <code>OPENCODE_API_KEY</code> is set in your environment, Koto uses it instead and leaves the credential store untouched.</li>
+        <li>Run history can be cleared, or deleted item by item, from the History tab. Removing Koto’s data folder deletes all local data.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>What is sent to AI providers</h2>
+      <p>When you run an AI action — Ghost Edit, Auto (AI) Agent, Magic Ink, Draft Reply, or any custom AI action — the selected text, your instruction or follow-up, and relevant conversation context are sent directly from your machine to the provider selected in Settings.</p>
+      <p>Supported providers are OpenCode Go (the default), OpenAI, OpenRouter, a custom OpenAI-compatible endpoint, or a local Ollama instance. Koto has no relay server; the request goes straight to the provider you chose, and that provider’s own privacy policy and terms apply. With a local Ollama model, the request stays on your network.</p>
+    </section>
+
+    <section>
+      <h2>Agent tools and files</h2>
+      <p>Auto (AI) Agent may fetch an http(s) URL, read a local file, open a file path, or create a Calendar event only as part of a run you started. Content fetched or read this way can be sent to your AI provider as context for that run. Koto does not read files or fetch URLs in the background.</p>
+    </section>
+
+    <section>
+      <h2>What stays local</h2>
+      <ul>
+        <li>Deterministic transforms — formatting JSON, cleaning tracking URLs, decoding JWT or Base64, sorting and deduplicating lines — run entirely on your machine with no network requests.</li>
+        <li>Screen OCR and spoken output use local OS services.</li>
+        <li>Magic Ink widgets render in a local WebView with a Content-Security-Policy that blocks network access (<code>default-src 'none'</code>).</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Website</h2>
+      <p>The Koto landing page is static: it sets no cookies, loads no analytics or third-party scripts, and makes no external requests. It is hosted by GitHub Pages, which may collect standard server logs under GitHub’s privacy statement.</p>
+    </section>
+
+    <section>
+      <h2>Changes and contact</h2>
+      <p>This policy may change as Koto evolves; the date below reflects the latest revision. Questions or concerns: open an issue at <a href="https://github.com/xleotranx/koto/issues" rel="noopener">github.com/xleotranx/koto/issues</a>.</p>
+    </section>
+
+    <p class="policy-updated">Last updated: December 19, 2026 · <a href="code-signing.html">Code signing policy</a></p>
+  </main>
+
+  <footer class="site-footer wrap">
+    <a class="brand" href="./" aria-label="Koto home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 26Q0 9 10 5Q13 19 2 26M6 27Q13 5 27 3Q26 19 6 27M11 28Q20 19 31 19Q27 30 11 28"/></svg>
+      <span>Koto</span>
+    </a>
+    <p class="footer-note">v0.1.0 · © 2026 Leo Tran</p>
+    <nav aria-label="Footer">
+      <a href="code-signing.html">Code signing policy</a>
+      <a href="https://github.com/xleotranx/koto" rel="noopener">GitHub</a>
+    </nav>
+  </footer>
+</body>
+</html>
