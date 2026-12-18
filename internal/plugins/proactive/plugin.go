@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"koto/internal/agent"
 	"koto/internal/contract/proactive"
@@ -156,11 +157,11 @@ type Plugin struct {
 	triggerUpward  bool
 	selection      proactive.SelectionContext
 	selSuggestions []proactive.Suggestion
-	pillPrimary    quickAction
-	aiPickID       string
-	decideTask     kernel.Task
+	pillPrimary        quickAction
+	aiPickID           string
+	decideTask         kernel.Task
+	captureTask        kernel.Task
 	dropAskDraft       string
-	replaceApplied     bool
 	panelOwnsSelection bool
 
 	// Canvas Run & Preview state
@@ -209,8 +210,13 @@ type Plugin struct {
 	liveTestRun   bool
 	liveTestTask  kernel.Task
 
-	tray    *mygo.Tray
-	ocrTask kernel.Task
+	tray            *mygo.Tray
+	trayTriggerItem *mygo.MenuItem
+	ocrTask         kernel.Task
+
+	permCheckedAt time.Time
+	axTrusted     bool
+	ocrTrusted    bool
 
 	desk    []*deskWidget
 	pinTask kernel.Task
@@ -669,6 +675,30 @@ func (p *Plugin) speakActive() {
 	if !p.bridge.Speak(text, "") {
 		p.host.Toast(ui.Toast{Title: "Speech unavailable", Type: native.ToastInfo})
 	}
+}
+
+const permissionCacheTTL = 2 * time.Second
+
+func (p *Plugin) refreshPermissionsIfStale() {
+	if p.permCheckedAt.IsZero() || time.Since(p.permCheckedAt) >= permissionCacheTTL {
+		p.axTrusted = p.bridge.AccessibilityTrusted()
+		p.ocrTrusted = p.bridge.ScreenCaptureTrusted()
+		p.permCheckedAt = time.Now()
+	}
+}
+
+func (p *Plugin) accessibilityTrusted() bool {
+	p.refreshPermissionsIfStale()
+	return p.axTrusted
+}
+
+func (p *Plugin) screenCaptureTrusted() bool {
+	p.refreshPermissionsIfStale()
+	return p.ocrTrusted
+}
+
+func (p *Plugin) invalidatePermissions() {
+	p.permCheckedAt = time.Time{}
 }
 
 func (p *Plugin) isDark() bool {

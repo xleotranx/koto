@@ -32,8 +32,11 @@ type fakeBridge struct {
 	replacedText    string
 	replaceOK       bool
 	releasedTargets []uint64
+	ignoredBundles  []string
 	monitorEnabled  bool
 	overlayVisible  bool
+	axChecks        int
+	ocrChecks       int
 	onSelect        func(pt platform.Point, upward bool, sel platform.CapturedSelection)
 	onClickOutside  func()
 }
@@ -58,12 +61,13 @@ func (f *fakeBridge) StartMouseMonitor(onSelect func(pt platform.Point, upward b
 }
 func (f *fakeBridge) StopMouseMonitor()                     {}
 func (f *fakeBridge) SetMouseMonitorEnabled(enabled bool)   { f.monitorEnabled = enabled }
+func (f *fakeBridge) SetIgnoredBundles(ids []string)        { f.ignoredBundles = append([]string(nil), ids...) }
 func (f *fakeBridge) SetOverlayVisible(visible bool)        { f.overlayVisible = visible }
 func (f *fakeBridge) CursorPos() platform.Point             { return platform.Point{X: 100, Y: 100} }
 func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool)     { f.onDesktop = d }
-func (f *fakeBridge) AccessibilityTrusted() bool            { return true }
+func (f *fakeBridge) AccessibilityTrusted() bool            { f.axChecks++; return true }
 func (f *fakeBridge) RequestAccessibility()                 {}
-func (f *fakeBridge) ScreenCaptureTrusted() bool            { return true }
+func (f *fakeBridge) ScreenCaptureTrusted() bool            { f.ocrChecks++; return true }
 func (f *fakeBridge) RequestScreenCapture()                 {}
 func (f *fakeBridge) ScanScreenOCR(string, string) (string, error) {
 	return "scanned text", nil

@@ -32,6 +32,7 @@ type Bridge interface {
 	StartMouseMonitor(onSelect func(pt Point, upward bool, sel CapturedSelection), onClickOutside func()) bool
 	StopMouseMonitor()
 	SetMouseMonitorEnabled(enabled bool)
+	SetIgnoredBundles(bundleIDs []string)
 	SetOverlayVisible(visible bool)
 	CursorPos() Point
 	// SetDesktopLevel puts the native window behind the windows of all apps,

@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,37 +74,57 @@ func (p *Plugin) moveAction(idx, delta int) {
 	p.reloadActions()
 }
 
+func actionPickerOptions(actions []proactive.Action, curID string) (labels, ids []string, curLabel string) {
+	labels = make([]string, 0, len(actions))
+	ids = make([]string, 0, len(actions))
+	for _, a := range actions {
+		label := a.Name
+		for n := 2; slices.Contains(labels, label); n++ {
+			label = fmt.Sprintf("%s (%d)", a.Name, n)
+		}
+		labels = append(labels, label)
+		ids = append(ids, a.ID)
+		if a.ID == curID {
+			curLabel = label
+		}
+	}
+	if curLabel == "" && len(labels) > 0 {
+		curLabel = labels[0]
+	}
+	return labels, ids, curLabel
+}
+
 func (p *Plugin) actionDefaultPicker(c *ui.Context, pal native.Palette, key, label string, setting *kernel.Setting[string]) {
 	ui.Column(c).Width(0).Grow(1).Gap(fieldGap).Children(func() {
 		settingsLabel(c, pal, label)
-		names := make([]string, 0, len(p.actions))
 		curID := ""
 		if setting != nil {
 			curID = setting.Get()
 		}
-		curName := ""
-		for _, a := range p.actions {
-			names = append(names, a.Name)
-			if a.ID == curID {
-				curName = a.Name
-			}
-		}
-		if curName == "" && len(names) > 0 {
-			curName = names[0]
-		}
-		if len(names) > 0 {
+		labels, ids, curName := actionPickerOptions(p.actions, curID)
+		if len(labels) > 0 {
 			c.Key(key)
-			sel := ui.Select(c, &curName, names).FillWidth().Height(controlHeight)
+			sel := ui.Select(c, &curName, labels).FillWidth().Height(controlHeight)
 			sel.OnChange(func() {
-				for _, a := range p.actions {
-					if a.Name == curName && setting != nil {
-						_ = setting.Set(a.ID)
-						break
-					}
+				if idx := slices.Index(labels, curName); idx >= 0 && setting != nil {
+					_ = setting.Set(ids[idx])
 				}
 			})
 		}
 	})
+}
+
+func (p *Plugin) resetLiveTest() {
+	p.liveTestTask.Cancel()
+	p.liveTestRun = false
+	p.liveTestOut = ""
+	p.liveTestErr = ""
+}
+
+func (p *Plugin) closeActionEditor() {
+	p.resetLiveTest()
+	p.editErr = ""
+	p.editing = false
 }
 
 func (p *Plugin) settingsActionsView(c *ui.Context) {
@@ -149,11 +170,10 @@ func (p *Plugin) settingsActionsView(c *ui.Context) {
 				c.Key("act:new")
 				btn := native.Button(c, "New", native.ButtonSecondary).Height(28)
 				btn.OnClick(func() {
+					p.resetLiveTest()
 					p.editing = true
 					p.editIsNew = true
 					p.editErr = ""
-					p.liveTestOut = ""
-					p.liveTestErr = ""
 					p.editDraft = proactive.Action{
 						ID:         fmt.Sprintf("custom-%d", time.Now().UnixMilli()),
 						Name:       "New Action",
@@ -196,18 +216,17 @@ func (p *Plugin) settingsActionsView(c *ui.Context) {
 						c.Key("actedit:" + a.ID)
 						editBtn := ui.ButtonBase(c).Label(a.Name).Height(30).Width(0).Grow(1).Padding(0, 4).Cursor(ui.CursorPointer)
 						editBtn.OnClick(func() {
+							p.resetLiveTest()
 							p.editing = true
 							p.editIsNew = false
 							p.editDraft = aCopy
 							p.editErr = ""
-							p.liveTestOut = ""
-							p.liveTestErr = ""
 						})
 						editBtn.Children(func() {
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, actionIcon(a.Icon)).Width(14).Height(14).TextColor(pal.Orange)
 								ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
-								if a.Description != "" {
+								if a.Category != "" {
 									ui.Text(c, a.Category).FontSize(11.5).TextColor(pal.Muted).SingleLine()
 								}
 							})
@@ -245,8 +264,12 @@ func (p *Plugin) renderActionEditorDialog(c *ui.Context, pal native.Palette) {
 						iconButton(c, pal, "Reset to default", iconUndo(), native.ButtonGhost, func() {
 							for _, def := range DefaultActions() {
 								if def.PresetID == d.PresetID {
+									if err := p.db.ResetPreset(def); err != nil {
+										p.editErr = err.Error()
+										return
+									}
 									*d = def
-									_ = p.db.ResetPreset(def)
+									p.editErr = ""
 									p.reloadActions()
 									p.host.Toast(ui.Toast{Title: "Preset restored", Type: native.ToastInfo})
 									break
@@ -257,13 +280,16 @@ func (p *Plugin) renderActionEditorDialog(c *ui.Context, pal native.Palette) {
 					if d.PresetID == "" && !p.editIsNew {
 						c.Key("ed:delete")
 						iconButton(c, pal, "Delete", iconTrash(), native.ButtonGhost, func() {
-							_ = p.db.DeleteAction(d.ID)
-							p.editing = false
+							if err := p.db.DeleteAction(d.ID); err != nil {
+								p.editErr = err.Error()
+								return
+							}
+							p.closeActionEditor()
 							p.reloadActions()
 						})
 					}
 					c.Key("ed:close")
-					iconButton(c, pal, "Close editor", iconClose(), native.ButtonGhost, func() { p.editing = false })
+					iconButton(c, pal, "Close editor", iconClose(), native.ButtonGhost, p.closeActionEditor)
 				})
 
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
@@ -320,24 +346,22 @@ func (p *Plugin) renderActionEditorDialog(c *ui.Context, pal native.Palette) {
 					})
 					ui.Spacer(c)
 					c.Key("ed:cancel")
-					native.Button(c, "Cancel", native.ButtonSecondary).Height(controlHeight).OnClick(func() {
-						p.editing = false
-					})
+					native.Button(c, "Cancel", native.ButtonSecondary).Height(controlHeight).OnClick(p.closeActionEditor)
 					c.Key("ed:save")
 					native.Button(c, "Save", native.ButtonPrimary).Height(controlHeight).OnClick(func() {
 						if strings.TrimSpace(d.Name) == "" {
 							p.editErr = "Name is required."
 							return
 						}
+						savedName := d.Name
 						if err := p.db.SaveAction(*d); err != nil {
 							p.editErr = err.Error()
 							return
 						}
-						p.editErr = ""
 						p.editIsNew = false
-						p.editing = false
+						p.closeActionEditor()
 						p.reloadActions()
-						p.host.Toast(ui.Toast{Title: "Saved action", Description: d.Name, Type: native.ToastSuccess})
+						p.host.Toast(ui.Toast{Title: "Saved action", Description: savedName, Type: native.ToastSuccess})
 					})
 				})
 
@@ -409,9 +433,15 @@ func (p *Plugin) settingsTriggerView(c *ui.Context) {
 					ui.Text(c, "System Settings → Privacy & Security → Accessibility").FontSize(12).TextColor(pal.Muted)
 				})
 				settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
-					p.bridge.AccessibilityTrusted(), "Open System Settings", p.bridge.RequestAccessibility)
+					p.accessibilityTrusted(), "Open System Settings", func() {
+						p.invalidatePermissions()
+						p.bridge.RequestAccessibility()
+					})
 				settingsPermissionRow(c, pal, "perm:ocr", "Screen Recording", "Required for Screen OCR",
-					p.bridge.ScreenCaptureTrusted(), "Open System Settings", p.bridge.RequestScreenCapture)
+					p.screenCaptureTrusted(), "Open System Settings", func() {
+						p.invalidatePermissions()
+						p.bridge.RequestScreenCapture()
+					})
 			})
 			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 		} else {
@@ -426,13 +456,7 @@ func (p *Plugin) settingsTriggerView(c *ui.Context) {
 		trigOn := p.setTrigger != nil && p.setTrigger.Get()
 		c.Key("set:trig")
 		settingsSwitch(c, pal, &trigOn, "Show floating button on text selection", func() {
-			if p.setTrigger != nil {
-				_ = p.setTrigger.Set(trigOn)
-			}
-			p.bridge.SetMouseMonitorEnabled(trigOn)
-			if !trigOn {
-				p.dismissTrigger()
-			}
+			p.setSelectionTrigger(trigOn)
 		})
 
 		ui.Column(c).FillWidth().Gap(4).Children(func() {

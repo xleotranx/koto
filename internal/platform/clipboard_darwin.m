@@ -15,13 +15,6 @@ static const int kLatePolls = 100; // 1 s
 // Set from the backup until pb is restored, so two copies never overlap.
 static atomic_flag g_copying = ATOMIC_FLAG_INIT;
 
-static bool is_text_type(NSPasteboardType type) {
-    return [type isEqualToString:NSPasteboardTypeString] ||
-           [type isEqualToString:NSPasteboardTypeRTF] ||
-           [type isEqualToString:NSPasteboardTypeHTML] ||
-           [type isEqualToString:NSPasteboardTypeURL];
-}
-
 // backup returns a full copy of pb's items, or nil if any part is unreadable
 // or too large to keep.
 static NSArray<NSPasteboardItem *> *backup(NSPasteboard *pb) {
@@ -32,8 +25,7 @@ static NSArray<NSPasteboardItem *> *backup(NSPasteboard *pb) {
         for (NSPasteboardType type in item.types) {
             NSData *data = [item dataForType:type];
             if (!data) return nil;
-            if (!is_text_type(type) &&
-                (data.length > kMaxSingleRepBytes || total + data.length > kMaxTotalBackupBytes)) {
+            if (data.length > kMaxSingleRepBytes || total + data.length > kMaxTotalBackupBytes) {
                 return nil;
             }
             total += data.length;
@@ -50,6 +42,9 @@ static void restore(NSPasteboard *pb, NSArray<NSPasteboardItem *> *saved) {
 }
 
 static bool user_is_copying(void) {
+    bool cmd = CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, kVK_Command) ||
+               CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, kVK_RightCommand);
+    if (!cmd) return false;
     return CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, kVK_ANSI_C) ||
            CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, kVK_ANSI_X);
 }

@@ -33,7 +33,7 @@ func (p *Plugin) workbenchView(c *ui.Context) {
 type panelOutput struct {
 	actionID, activeTitle, outputText, outputErr                      string
 	activeKind                                                        proactive.ActionKind
-	running, copied, hasWidget, hasCalendar, calendarSaved, canRefine bool
+	running, hasWidget, hasCalendar, calendarSaved, canRefine bool
 	elapsedMs                                                         int
 	diffSpans                                                         []detect.DiffSpan
 	showDiff                                                          *bool
@@ -89,8 +89,6 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 					status = "Building widget…"
 				}
 				ui.Text(c, status).FontSize(12).TextColor(pal.Orange)
-			} else if out.copied {
-				ui.Icon(c, iconCheck()).Width(13).Height(13).TextColor(pal.GreenBadge).Tooltip("Copied")
 			} else if out.elapsedMs > 0 {
 				ui.Text(c, fmt.Sprintf("%d ms", out.elapsedMs)).FontSize(11.5).TextColor(pal.Muted)
 			}

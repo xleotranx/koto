@@ -37,6 +37,9 @@ static NSTimeInterval g_down_time = 0;
 static NSPoint g_last_up_pt;
 static NSTimeInterval g_last_up_time = 0;
 
+static pthread_mutex_t g_ignored_lock = PTHREAD_MUTEX_INITIALIZER;
+static NSSet<NSString *> *g_ignored_bundles = nil;
+
 static dispatch_queue_t selection_queue(void) {
     static dispatch_queue_t q = NULL;
     static dispatch_once_t once;
@@ -63,6 +66,33 @@ static bool is_sensitive_bundle(NSString *bundleID) {
            [low containsString:@"keepassxc"];
 }
 
+static bool is_ignored_bundle(NSString *bundleID) {
+    if (!bundleID.length) return false;
+    NSString *low = bundleID.lowercaseString;
+    pthread_mutex_lock(&g_ignored_lock);
+    bool ignored = g_ignored_bundles != nil && [g_ignored_bundles containsObject:low];
+    pthread_mutex_unlock(&g_ignored_lock);
+    return ignored;
+}
+
+void koto_set_ignored_bundles(const char *lines) {
+    @autoreleasepool {
+        NSMutableSet<NSString *> *next = [NSMutableSet set];
+        if (lines && lines[0]) {
+            NSString *raw = [NSString stringWithUTF8String:lines];
+            for (NSString *part in [raw componentsSeparatedByString:@"\n"]) {
+                NSString *trimmed = [[part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+                if (trimmed.length > 0) {
+                    [next addObject:trimmed];
+                }
+            }
+        }
+        pthread_mutex_lock(&g_ignored_lock);
+        g_ignored_bundles = next.count > 0 ? [next copy] : nil;
+        pthread_mutex_unlock(&g_ignored_lock);
+    }
+}
+
 static CGFloat main_screen_top(void) {
     NSScreen *screen = NSScreen.screens.firstObject;
     return screen ? screen.frame.size.height : 0;
@@ -74,10 +104,10 @@ static void cocoa_to_plat(NSPoint p, int *x, int *y) {
 }
 
 static bool is_own_window_at(NSPoint p) {
-    for (NSWindow *w in NSApp.windows) {
-        if (w.isVisible && NSPointInRect(p, w.frame)) return true;
-    }
-    return false;
+    NSInteger top = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
+    if (top <= 0) return false;
+    NSWindow *w = [NSApp windowWithWindowNumber:top];
+    return w != nil && w.isVisible;
 }
 
 static bool is_selectable_cocoa(NSPoint p) {
@@ -279,14 +309,17 @@ static char *capture_via_clipboard_fallback(void) {
     }
 }
 
-koto_selection koto_capture_selection(bool allow_clipboard_fallback) {
+static koto_selection capture_selection_internal(bool allow_clipboard_fallback, bool skip_ignored) {
     koto_selection res;
     memset(&res, 0, sizeof res);
     @autoreleasepool {
         NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if (!front || front.processIdentifier == NSProcessInfo.processInfo.processIdentifier) {
+            return res;
+        }
         NSString *appName = front.localizedName;
         NSString *bundleID = front.bundleIdentifier;
-        if (is_sensitive_bundle(bundleID)) {
+        if (is_sensitive_bundle(bundleID) || (skip_ignored && is_ignored_bundle(bundleID))) {
             return res;
         }
         res.app_name = dup_ns(appName);
@@ -302,6 +335,10 @@ koto_selection koto_capture_selection(bool allow_clipboard_fallback) {
         res.writable = target != 0;
     }
     return res;
+}
+
+koto_selection koto_capture_selection(bool allow_clipboard_fallback) {
+    return capture_selection_internal(allow_clipboard_fallback, false);
 }
 
 void koto_free_selection(koto_selection *sel) {
@@ -372,7 +409,7 @@ static void on_global_mouse(NSEvent *e) {
                 dispatch_async(selection_queue(), ^{
                     usleep(30000);
                     if (atomic_load_explicit(&g_sel_gen, memory_order_relaxed) != gen) return;
-                    koto_selection sel = koto_capture_selection(true);
+                    koto_selection sel = capture_selection_internal(true, true);
                     if (sel.text && sel.text[0] && atomic_load_explicit(&g_sel_gen, memory_order_relaxed) == gen) {
                         kotoGoOnMouseSelect(x, y, upward, sel.text, sel.app_name, sel.bundle_id, sel.target_id, sel.writable);
                     } else {

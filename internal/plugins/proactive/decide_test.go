@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"koto/internal/contract/proactive"
 )
@@ -109,5 +110,40 @@ func TestAIDecisionParseAndHoverLock(t *testing.T) {
 	r.applyAIDecision("calendar-event")
 	if r.pillPrimary.ID != "calendar-event" || !r.pillPrimary.IsAI {
 		t.Fatalf("expected pillPrimary updated to AI pick, got %+v", r.pillPrimary)
+	}
+
+	// When dropdown is open, primary button stays locked too
+	r.pillPrimary = actionToQuickAction(r.action(t, "translate"), false)
+	r.dropdownOpen = true
+	r.applyAIDecision("make-concise")
+	if r.pillPrimary.ID != "translate" || r.aiPickID != "make-concise" {
+		t.Fatalf("expected dropdownOpen lock, got primary=%+v aiPickID=%q", r.pillPrimary, r.aiPickID)
+	}
+}
+
+func TestScheduleAIDecisionSkipsInstantSuggestionWinner(t *testing.T) {
+	r := newRig(t)
+	_ = r.setAISuggest.Set(true)
+	r.answer.Store(`{"id":"rewrite"}`)
+
+	// JSON selection has a 0ms high-confidence Suggestion -> must NOT schedule AI decision
+	r.onMouseSelection(r.triggerPt, false, proactive.SelectionContext{
+		Text:     `{"token":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig","ok":true}`,
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Writable: true,
+		TargetID: 12,
+		Source:   "selection",
+	})
+	if r.pillPrimary.ID != "local-json-format" || r.pillPrimary.Suggestion == nil {
+		t.Fatalf("expected instant JSON winner, got %+v", r.pillPrimary)
+	}
+	time.Sleep(aiSuggestDebounce + 80*time.Millisecond)
+	r.h.Flush()
+	if r.pillPrimary.ID != "local-json-format" || r.aiPickID != "" {
+		t.Fatalf("AI decision ran over 0ms suggestion: primary=%+v aiPickID=%q", r.pillPrimary, r.aiPickID)
+	}
+	if body, ok := r.lastBody.Load().(string); ok && body != "" {
+		t.Fatalf("expected no LLM request for 0ms winner, got %s", body)
 	}
 }

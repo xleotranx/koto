@@ -26,21 +26,18 @@ func (p *Plugin) initTray() {
 			},
 		})
 	}
-	items = append(items, &mygo.MenuItem{
+	p.trayTriggerItem = &mygo.MenuItem{
 		Label:   "Selection Trigger",
 		Type:    mygo.MenuItemCheckbox,
 		Checked: trigOn,
-		Click: func(*mygo.MenuItem, *mygo.Window) {
+		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+			checked := it.IsChecked()
 			p.ctx.Post(func() {
-				next := !p.setTrigger.Get()
-				_ = p.setTrigger.Set(next)
-				p.bridge.SetMouseMonitorEnabled(next)
-				if !next {
-					p.dismissTrigger()
-				}
+				p.setSelectionTrigger(checked)
 			})
 		},
-	})
+	}
+	items = append(items, p.trayTriggerItem)
 	if p.openDesk != nil {
 		items = append(items, &mygo.MenuItem{
 			Label: "Show or Hide Desktop Widgets",

@@ -1,6 +1,7 @@
 package proactive
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 )
 
@@ -29,7 +31,7 @@ type ignoredApp struct {
 
 func (p *Plugin) initTriggerSurfaces() {
 	if p.panel != nil {
-		p.ctx.OnDispose(p.panel.OnHide(p.endSelection))
+		p.ctx.OnDispose(p.panel.OnHide(p.onPanelHide))
 	}
 	p.pillWidth = 160
 	p.pillWin = mygo.NewWindow(mygo.WindowOptions{
@@ -69,6 +71,7 @@ func (p *Plugin) initTriggerSurfaces() {
 		Content:           ui.View(p.dropdownView),
 	})
 
+	p.syncIgnoredBundles()
 	p.bridge.SetMouseMonitorEnabled(p.setTrigger.Get())
 	p.bridge.StartMouseMonitor(func(pt platform.Point, upward bool, raw platform.CapturedSelection) {
 		p.ctx.Post(func() {
@@ -155,6 +158,7 @@ func (p *Plugin) ignoreApp(bundleID, appName string) {
 	}
 	list = append(list, ignoredApp{BundleID: bundleID, AppName: appName})
 	p.saveIgnoredApps(list)
+	p.syncIgnoredBundles()
 }
 
 func (p *Plugin) unignoreApp(bundleID string) {
@@ -162,6 +166,31 @@ func (p *Plugin) unignoreApp(bundleID string) {
 		return strings.EqualFold(a.BundleID, bundleID)
 	})
 	p.saveIgnoredApps(list)
+	p.syncIgnoredBundles()
+}
+
+func (p *Plugin) syncIgnoredBundles() {
+	apps := p.ignoredApps()
+	ids := make([]string, 0, len(apps))
+	for _, a := range apps {
+		if id := strings.TrimSpace(a.BundleID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	p.bridge.SetIgnoredBundles(ids)
+}
+
+func (p *Plugin) setSelectionTrigger(on bool) {
+	if p.setTrigger != nil {
+		_ = p.setTrigger.Set(on)
+	}
+	p.bridge.SetMouseMonitorEnabled(on)
+	if !on {
+		p.dismissTrigger()
+	}
+	if p.trayTriggerItem != nil {
+		p.trayTriggerItem.SetChecked(on)
+	}
 }
 
 func (p *Plugin) onMouseSelection(pt platform.Point, upward bool, sel proactive.SelectionContext) {
@@ -181,6 +210,7 @@ func (p *Plugin) showPillForSelection(pt platform.Point, upward bool, sel proact
 		p.bridge.ReleaseTarget(p.selection.TargetID)
 	}
 	p.decideTask.Cancel()
+	p.captureTask.Cancel()
 	p.panelOwnsSelection = false
 	p.selection = sel
 	p.triggerPt = pt
@@ -206,21 +236,31 @@ func (p *Plugin) showPillForSelection(pt platform.Point, upward bool, sel proact
 
 func (p *Plugin) triggerFromShortcut() {
 	p.dismissTrigger()
-	raw := p.bridge.CaptureSelection(true)
-	if strings.TrimSpace(raw.Text) != "" {
-		sel := proactive.SelectionContext{
-			Text:     raw.Text,
-			AppName:  raw.AppName,
-			BundleID: raw.BundleID,
-			Writable: raw.Writable,
-			TargetID: raw.TargetID,
-			Source:   "selection",
-		}
-		p.showPillForSelection(p.bridge.CursorPos(), false, sel)
-		return
+	bridge := p.bridge
+	type captureOut struct {
+		sel platform.CapturedSelection
+		pt  platform.Point
 	}
-	p.bridge.ReleaseTarget(raw.TargetID)
-	p.showTab(tabRun)
+	kernel.Go(p.ctx, &p.captureTask, func(context.Context) (captureOut, error) {
+		raw := bridge.CaptureSelection(true)
+		return captureOut{sel: raw, pt: bridge.CursorPos()}, nil
+	}, func(out captureOut, _ error) {
+		raw := out.sel
+		if strings.TrimSpace(raw.Text) != "" {
+			sel := proactive.SelectionContext{
+				Text:     raw.Text,
+				AppName:  raw.AppName,
+				BundleID: raw.BundleID,
+				Writable: raw.Writable,
+				TargetID: raw.TargetID,
+				Source:   "selection",
+			}
+			p.showPillForSelection(out.pt, false, sel)
+			return
+		}
+		p.bridge.ReleaseTarget(raw.TargetID)
+		p.showTab(tabRun)
+	})
 }
 
 func pillOrigin(pt platform.Point, upward bool) (x, y int) {
@@ -293,6 +333,7 @@ func (p *Plugin) togglePillDropdown() {
 
 func (p *Plugin) dismissTrigger() {
 	p.decideTask.Cancel()
+	p.captureTask.Cancel()
 	p.dropdownOpen = false
 	p.pillHovered = false
 	if p.dropWin != nil && p.dropWin.IsVisible() {
@@ -312,13 +353,18 @@ func (p *Plugin) dismissTrigger() {
 	p.syncOverlayFlag()
 }
 
+func (p *Plugin) onPanelHide() {
+	if p.panelOwnsSelection {
+		p.endSelection()
+	}
+}
+
 func (p *Plugin) endSelection() {
 	if p.selection.TargetID != 0 {
 		p.bridge.ReleaseTarget(p.selection.TargetID)
 	}
 	p.selection = proactive.SelectionContext{}
 	p.panelOwnsSelection = false
-	p.replaceApplied = false
 	p.syncOverlayFlag()
 }
 
@@ -473,28 +519,32 @@ func (p *Plugin) dropdownView(c *ui.Context) {
 		p.fitDropdown(int(math.Ceil(float64(r.H))))
 	})
 	col.Children(func() {
-		for _, item := range items {
-			it := item
-			c.Key("drop:" + it.ID)
-			row := ui.ButtonBase(c).Label(it.Label).FillWidth().Height(30).Padding(0, 8).Radius(7).Cursor(ui.CursorPointer)
-			if row.Hovered() {
-				row.Background(pal.Hover)
-			}
-			row.OnClick(func() { p.runPillChoice(it) })
-			row.Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					icoColor := pal.Muted
-					if it.IsAI || it.Suggestion != nil {
-						icoColor = pal.Orange
+		ui.Scroll(c.Key("drop-items")).FillWidth().MaxHeight(dropMaxHeight - 100).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for _, item := range items {
+					it := item
+					c.Key("drop:" + it.ID)
+					row := ui.ButtonBase(c).Label(it.Label).FillWidth().Height(30).Padding(0, 8).Radius(7).Cursor(ui.CursorPointer)
+					if row.Hovered() {
+						row.Background(pal.Hover)
 					}
-					ui.Icon(c, actionIcon(it.Icon)).Width(14).Height(14).Shrink(0).TextColor(icoColor)
-					ui.Text(c, it.Label).FontSize(12.5).FontWeight(500).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
-					if it.IsAI {
-						ui.Text(c, "AI").FontSize(10).FontWeight(600).TextColor(pal.Orange)
-					}
-				})
+					row.OnClick(func() { p.runPillChoice(it) })
+					row.Children(func() {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							icoColor := pal.Muted
+							if it.IsAI || it.Suggestion != nil {
+								icoColor = pal.Orange
+							}
+							ui.Icon(c, actionIcon(it.Icon)).Width(14).Height(14).Shrink(0).TextColor(icoColor)
+							ui.Text(c, it.Label).FontSize(12.5).FontWeight(500).TextColor(pal.Text).Width(0).Grow(1).SingleLine()
+							if it.IsAI {
+								ui.Text(c, "AI").FontSize(10).FontWeight(600).TextColor(pal.Orange)
+							}
+						})
+					})
+				}
 			})
-		}
+		})
 
 		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 

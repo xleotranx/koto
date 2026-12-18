@@ -18,6 +18,7 @@ func (stubBridge) ReplaceText(uint64, string, string, bool) bool                
 func (stubBridge) StartMouseMonitor(func(Point, bool, CapturedSelection), func()) bool { return false }
 func (stubBridge) StopMouseMonitor()                                                   {}
 func (stubBridge) SetMouseMonitorEnabled(bool)                                         {}
+func (stubBridge) SetIgnoredBundles([]string)                                          {}
 func (stubBridge) SetOverlayVisible(bool)                                              {}
 func (stubBridge) CursorPos() Point                                                    { return Point{} }
 func (stubBridge) SetDesktopLevel(uintptr, bool)                                       {}

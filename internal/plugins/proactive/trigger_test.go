@@ -1,10 +1,13 @@
 package proactive
 
 import (
+	"slices"
 	"testing"
 
 	"koto/internal/contract/proactive"
 	"koto/internal/platform"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTriggerSelectionAndReplaceFlow(t *testing.T) {
@@ -98,4 +101,89 @@ func TestDismissTriggerOwnership(t *testing.T) {
 	if r.selection.TargetID != 99 {
 		t.Fatalf("dismissTrigger cleared panel-owned target: sel=%+v", r.selection)
 	}
+}
+
+func TestIgnoreAppSyncsBridgeAndOnPanelHideOwnership(t *testing.T) {
+	r := newRig(t)
+
+	r.ignoreApp("com.apple.Terminal", "Terminal")
+	if !slices.Equal(r.bridge.ignoredBundles, []string{"com.apple.Terminal"}) {
+		t.Fatalf("ignoredBundles = %v, want [com.apple.Terminal]", r.bridge.ignoredBundles)
+	}
+	r.unignoreApp("com.apple.Terminal")
+	if len(r.bridge.ignoredBundles) != 0 {
+		t.Fatalf("expected empty ignoredBundles after unignore, got %v", r.bridge.ignoredBundles)
+	}
+
+	// onPanelHide must preserve a pill-owned selection (panelOwnsSelection == false)
+	r.onMouseSelection(platform.Point{X: 100, Y: 100}, false, proactive.SelectionContext{
+		Text:     "hello world",
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Writable: true,
+		TargetID: 51,
+		Source:   "selection",
+	})
+	r.onPanelHide()
+	if r.selection.TargetID != 51 {
+		t.Fatalf("onPanelHide cleared pill-owned selection: %+v", r.selection)
+	}
+
+	// onPanelHide must release a panel-owned selection (panelOwnsSelection == true)
+	r.runPillPrimary()
+	r.onPanelHide()
+	if r.selection.TargetID != 0 || !slices.Contains(r.bridge.releasedTargets, 51) {
+		t.Fatalf("onPanelHide did not release panel-owned selection: sel=%+v released=%v", r.selection, r.bridge.releasedTargets)
+	}
+}
+
+func TestTriggerFromShortcutAndReplaceFallback(t *testing.T) {
+	r := newRig(t)
+
+	// Empty capture opens workbench tabRun
+	r.triggerFromShortcut()
+	r.h.Flush()
+	if r.activeTab != tabRun || r.host.Hidden {
+		t.Fatalf("empty shortcut: activeTab=%v hidden=%v", r.activeTab, r.host.Hidden)
+	}
+
+	// Non-empty capture shows pill and supports replace failure fallback copy
+	r.bridge.captureSel = platform.CapturedSelection{
+		Text:     "make this cleaner",
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Writable: true,
+		TargetID: 61,
+	}
+	r.triggerFromShortcut()
+	r.h.Flush()
+	if r.selection.TargetID != 61 || r.pillPrimary.ID != "rewrite" {
+		t.Fatalf("shortcut selection=%+v pillPrimary=%+v", r.selection, r.pillPrimary)
+	}
+
+	r.runPillPrimary()
+	r.h.Flush()
+	r.bridge.replaceOK = false
+	r.replaceExternalSelection()
+	if r.host.Copied != "out1" {
+		t.Fatalf("fallback Copied = %q, want out1", r.host.Copied)
+	}
+	if !slices.Contains(r.host.Toasts, "Couldn't replace in Notes") {
+		t.Fatalf("expected fallback toast, got %v", r.host.Toasts)
+	}
+}
+
+func TestDropdownViewWithManyPinnedActions(t *testing.T) {
+	r := newRig(t)
+	for i := range r.actions {
+		r.actions[i].Pinned = true
+	}
+	r.onMouseSelection(platform.Point{X: 120, Y: 120}, false, proactive.SelectionContext{
+		Text:     "hello world",
+		AppName:  "Notes",
+		BundleID: "com.apple.Notes",
+		Source:   "selection",
+	})
+	tt := ui.NewTester(r.dropdownView, dropWidth, dropMaxHeight)
+	tt.Frame()
 }

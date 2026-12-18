@@ -171,7 +171,7 @@ func (p *Plugin) stripView(c *ui.Context) {
 		p.host.SetHidden(true)
 	} else if c.Shortcut(0, ui.KeyEscape) {
 		if p.editing {
-			p.editing = false
+			p.closeActionEditor()
 		} else {
 			p.host.SetHidden(true)
 		}
@@ -223,12 +223,15 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 	dropdownItems := p.buildDropdownItems(p.suggestions, primary.ID, "")
 
 	ui.Column(c).FillWidth().Padding(0, 12, 16, 12).Gap(14).Children(func() {
-		if p.bridge.SupportsNative() && p.setTrigger != nil && p.setTrigger.Get() && !p.bridge.AccessibilityTrusted() {
+		if p.bridge.SupportsNative() && p.setTrigger != nil && p.setTrigger.Get() && !p.accessibilityTrusted() {
 			ui.Row(c).FillWidth().Padding(8, 12).Radius(10).Gap(10).AlignItems(ui.Center).
 				Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
 				ui.Text(c, "Accessibility permission is needed for the floating selection button.").
 					FontSize(12).TextColor(pal.Text).Width(0).Grow(1)
-				native.Button(c, "Grant Access", native.ButtonSecondary).Height(26).OnClick(p.bridge.RequestAccessibility)
+				native.Button(c, "Grant Access", native.ButtonSecondary).Height(26).OnClick(func() {
+					p.invalidatePermissions()
+					p.bridge.RequestAccessibility()
+				})
 			})
 		}
 		ui.Column(c).FillWidth().Padding(12, 14, 14, 14).Gap(6).Radius(14).Background(pal.Bg.Mix(pal.Text, .045)).Border(1, pal.Hairline).Children(func() {

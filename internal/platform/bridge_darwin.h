@@ -20,6 +20,7 @@ bool koto_replace_text(uint64_t target_id, const char *source, const char *resul
 bool koto_start_mouse_monitor(void);
 void koto_stop_mouse_monitor(void);
 void koto_set_mouse_monitor_enabled(bool enabled);
+void koto_set_ignored_bundles(const char *lines);
 void koto_set_overlay_visible(bool visible);
 void koto_cursor_pos(int *x, int *y);
 void koto_set_desktop_level(uintptr_t window, bool desktop);

@@ -29,7 +29,6 @@ func (p *Plugin) setSourceForSelection(sel proactive.SelectionContext) {
 	p.inputText = sel.Text
 	p.instruction = ""
 	p.selection = sel
-	p.replaceApplied = false
 }
 
 func (p *Plugin) runQuickAction(qa quickAction) {
@@ -135,7 +134,6 @@ func (p *Plugin) resetWorkbenchOutcome() {
 	p.deskTarget = ""
 	p.conversation = nil
 	p.followupDraft = ""
-	p.replaceApplied = false
 }
 
 func (p *Plugin) runWorkbenchAction(act proactive.Action) {
@@ -373,11 +371,17 @@ func (p *Plugin) replaceExternalSelection() {
 		return
 	}
 	if p.bridge.ReplaceText(p.selection.TargetID, p.selection.Text, p.outputText, false) {
-		p.replaceApplied = true
 		p.host.SetHidden(true)
 		return
 	}
-	_ = p.host.Copy(p.outputText)
+	if err := p.host.Copy(p.outputText); err != nil {
+		p.host.Toast(ui.Toast{
+			Title:       "Couldn't replace in " + p.sourceAppName(),
+			Description: err.Error(),
+			Type:        native.ToastError,
+		})
+		return
+	}
 	p.host.Toast(ui.Toast{
 		Title:       "Couldn't replace in " + p.sourceAppName(),
 		Description: "Copied the result to clipboard instead.",

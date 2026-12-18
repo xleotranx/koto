@@ -52,15 +52,6 @@ type Action struct {
 	LastUsedAt    int64      `json:"last_used_at"`
 }
 
-// ProposedAction is an ad-hoc proactive action invented by AI triage for a specific selection.
-type ProposedAction struct {
-	Title      string     `json:"title"`
-	Subtitle   string     `json:"subtitle"`
-	Kind       ActionKind `json:"kind"`
-	OutputMode OutputMode `json:"output_mode,omitempty"`
-	Prompt     string     `json:"prompt"`
-}
-
 // SelectionContext describes text captured from an app, OCR, clipboard, or canvas.
 type SelectionContext struct {
 	Text     string

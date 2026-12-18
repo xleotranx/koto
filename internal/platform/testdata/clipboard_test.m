@@ -57,6 +57,15 @@ int main(void) {
         check(capture(0) == nil && copies == 0, "does not copy over an image too large to back up");
         check([pb dataForType:NSPasteboardTypePNG].length == 3 * mb, "keeps a large image");
 
+        copies = 0;
+        NSMutableString *bigText = [NSMutableString stringWithCapacity:3 * mb];
+        while (bigText.length < 3 * mb) {
+            [bigText appendString:@"0123456789abcdef"];
+        }
+        hold_text(bigText);
+        check(capture(0) == nil && copies == 0, "does not copy over text too large to back up");
+        check([pb stringForType:NSPasteboardTypeString].length == bigText.length, "keeps large text");
+
         NSMutableArray *items = [NSMutableArray array];
         for (int i = 0; i < 3; i++) {
             NSPasteboardItem *item = [[NSPasteboardItem alloc] init];

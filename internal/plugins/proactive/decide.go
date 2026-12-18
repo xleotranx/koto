@@ -234,6 +234,9 @@ func truncateRunes(s string, max int) string {
 func (p *Plugin) scheduleAIDecision(sel proactive.SelectionContext) {
 	p.decideTask.Cancel()
 	p.aiPickID = ""
+	if p.pillPrimary.Suggestion != nil {
+		return
+	}
 	if p.setAISuggest == nil || !p.setAISuggest.Get() {
 		return
 	}

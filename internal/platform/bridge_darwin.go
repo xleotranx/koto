@@ -137,6 +137,13 @@ func (b *darwinBridge) SetMouseMonitorEnabled(enabled bool) {
 	C.koto_set_mouse_monitor_enabled(C.bool(enabled))
 }
 
+func (b *darwinBridge) SetIgnoredBundles(bundleIDs []string) {
+	joined := strings.Join(bundleIDs, "\n")
+	cs := C.CString(joined)
+	defer C.free(unsafe.Pointer(cs))
+	C.koto_set_ignored_bundles(cs)
+}
+
 func (b *darwinBridge) SetOverlayVisible(visible bool) {
 	C.koto_set_overlay_visible(C.bool(visible))
 }
