@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Koto — Select text. Koto does the rest.</title>
+  <meta name="description" content="Koto turns the text you select into action. Rewrite with a word-level diff, format JSON and links in 0 ms, add to Calendar, or build a live checklist — without switching apps.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fbf7f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191713" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://xleotranx.github.io/koto/">
+  <link rel="icon" type="image/png" href="assets/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Koto">
+  <meta property="og:title" content="Koto — Select text. Koto does the rest.">
+  <meta property="og:description" content="Rewrite, format, schedule, or turn selected text into a live checklist — without switching apps.">
+  <meta property="og:url" content="https://xleotranx.github.io/koto/">
+  <meta property="og:image" content="https://xleotranx.github.io/koto/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header wrap">
+    <a class="brand" href="./" aria-label="Koto home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 26Q0 9 10 5Q13 19 2 26M6 27Q13 5 27 3Q26 19 6 27M11 28Q20 19 31 19Q27 30 11 28"/></svg>
+      <span>Koto</span>
+    </a>
+    <nav aria-label="Primary">
+      <a class="nav-link" href="https://github.com/xleotranx/koto" rel="noopener">
+        GitHub
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+      </a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <h1 id="hero-title">Select text. <span class="accent">Koto does the rest.</span></h1>
+      <p class="lede">One shortcut brings Koto to whatever you’re reading or writing. Rewrite, format, schedule, or turn it into a live checklist — without switching apps.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/xleotranx/koto/releases/download/v0.1.0/koto-setup-0.1.0-amd64.exe">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          Download for Windows
+        </a>
+        <p class="meta">v0.1.0 · Windows 10/11 · 9.7 MB · Bring your own AI key</p>
+      </div>
+      <div class="showcase">
+        <picture>
+          <source srcset="assets/koto-dark.png" media="(prefers-color-scheme: dark)">
+          <img class="panel-shot" src="assets/koto-light.png" width="575" height="200" alt="Koto’s floating panel: one input that reads “Paste text, type, or ask Koto…” above three starter actions: Improve a draft, Format messy JSON, and Make a checklist.">
+        </picture>
+      </div>
+      <p class="shortcut">Select text anywhere, or open Koto with <span class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd></span>.</p>
+    </section>
+
+    <section class="features wrap" aria-labelledby="features-title">
+      <div class="section-head">
+        <h2 id="features-title">From text to done, without leaving your app.</h2>
+        <p>Pick a suggested action, or just say what you want in your own words. Koto streams the result right where you’re working.</p>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <div class="visual visual-edit" aria-hidden="true">
+            <p class="diff"><span class="del">We basically wanted to let everyone know that the</span> Koto beta <span class="del">is going to be ready</span> <span class="add">lands</span> next week<span class="del">, and we think it will help people save a bunch of time</span><span class="add"> — it will save you real time</span>.</p>
+          </div>
+          <div class="card-copy">
+            <h3>Ghost Edit</h3>
+            <p>Rewrite, shorten, or translate in place. Watch words change as they stream, check the diff, then Replace.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="visual visual-code" aria-hidden="true">
+            <span class="badge-fast">0 ms</span>
+            <pre class="code">{
+  <span class="k">"service"</span>: <span class="s">"koto"</span>,
+  <span class="k">"status"</span>: <span class="s">"ok"</span>,
+  <span class="k">"latency_ms"</span>: <span class="n">0</span>,
+  <span class="k">"features"</span>: [
+    <span class="s">"ghost_edit"</span>,
+    <span class="s">"living_actions"</span>,
+    <span class="s">"magic_ink"</span>
+  ]
+}</pre>
+          </div>
+          <div class="card-copy">
+            <h3>Living Actions</h3>
+            <p>Format JSON, clean links, decode JWT or Base64, open file paths — on your machine, in 0 ms. A sentence with a date becomes a Calendar event in one click.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="visual visual-widget" aria-hidden="true">
+            <ul class="check-list">
+              <li class="done"><span class="box"></span>Review Koto minimal UI</li>
+              <li class="done"><span class="box"></span>Verify 0 ms JSON and Clean Link</li>
+              <li><span class="box"></span>Polish dark mode contrast</li>
+              <li><span class="box"></span>Ship release</li>
+            </ul>
+            <div class="widget-foot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 3h6l-1 7 3 3v1H7v-1l3-3-1-7Z"/></svg>
+              Pin to desktop
+            </div>
+          </div>
+          <div class="card-copy">
+            <h3>Magic Ink</h3>
+            <p>Turn notes or a thread into a live checklist, sortable table, or diagram — then pin it to your desktop.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="trust wrap" aria-labelledby="trust-title">
+      <h2 id="trust-title">Your key. Your machine.</h2>
+      <p>AI actions work with <strong>OpenCode Go</strong>, <strong>OpenAI</strong>, <strong>OpenRouter</strong>, or a local <strong>Ollama</strong> model, and your API key stays in Windows Credential Manager. Deterministic actions like JSON, links, Base64, and file paths run locally — nothing leaves your computer.</p>
+    </section>
+
+    <section class="closing wrap" aria-labelledby="closing-title">
+      <h2 id="closing-title">Try it on your next sentence.</h2>
+      <p>Install Koto, add your key once, and let it handle the next wall of text.</p>
+      <a class="btn btn-primary" href="https://github.com/xleotranx/koto/releases/download/v0.1.0/koto-setup-0.1.0-amd64.exe">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        Download for Windows
+      </a>
+      <p class="meta">v0.1.0 · 9.7 MB · Windows 10/11 (64-bit)</p>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <a class="brand" href="./" aria-label="Koto home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 26Q0 9 10 5Q13 19 2 26M6 27Q13 5 27 3Q26 19 6 27M11 28Q20 19 31 19Q27 30 11 28"/></svg>
+      <span>Koto</span>
+    </a>
+    <p class="footer-note">v0.1.0 · © 2026 Leo Tran</p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/xleotranx/koto/releases/tag/v0.1.0" rel="noopener">Release notes</a>
+      <a href="https://github.com/xleotranx/koto" rel="noopener">GitHub</a>
+    </nav>
+  </footer>
+</body>
+</html>

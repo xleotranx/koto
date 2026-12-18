@@ -1,0 +1,43 @@
+# Koto
+
+**Select text. Koto does the rest.**
+
+Koto is a native desktop utility that turns the text you select into action — rewrite it, clean it, format it, schedule it, or turn it into a live checklist without switching apps.
+
+![Koto's floating panel](docs/assets/koto-light.png)
+
+## Download
+
+[Download Koto 0.1.0 for Windows](https://github.com/xleotranx/koto/releases/download/v0.1.0/koto-setup-0.1.0-amd64.exe) — Windows 10/11 (64-bit), 9.7 MB
+
+Bring your own AI key (OpenCode Go, OpenAI, OpenRouter, or a local Ollama model). Your key stays in Windows Credential Manager. Deterministic actions like JSON, links, Base64, and file paths run locally.
+
+## What it does
+
+- **Ghost Edit** — rewrite, shorten, or translate in place. Watch changes stream in with a word-level diff, then Replace safely.
+- **Living Actions** — 0 ms local transforms for JSON, URLs, JWT/Base64, and file paths, plus one-click Calendar events and file opening.
+- **Magic Ink** — turn notes or threads into a live checklist, sortable table, or diagram, and pin it to your desktop.
+
+Select text anywhere to summon Koto's floating pill, or press `Ctrl+Shift+K` (`⌘⇧K` on macOS). Press `Ctrl+Shift+O` to scan the screen with OCR.
+
+## Build from source
+
+Requires Go 1.27+ and the project's `mygo` toolchain:
+
+```sh
+GOWORK=off go build ./...
+GOWORK=off go test ./...
+CGO_ENABLED=1 GOWORK=off go tool mygo build
+```
+
+For live development:
+
+```sh
+make dev   # put OPENCODE_API_KEY=... in .env to skip repeated key prompts
+```
+
+Set `KOTO_DATA_DIR` to a temporary folder when experimenting, and `KOTO_CAPTURE=/path.png KOTO_APPEARANCE=light|dark` to capture the panel.
+
+## Landing page
+
+The site is a static page in [`docs/`](docs/index.html), published with GitHub Pages at [xleotranx.github.io/koto](https://xleotranx.github.io/koto/).
