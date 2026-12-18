@@ -71,7 +71,7 @@ func (p *Plugin) runView(c *ui.Context) {
 			// shell's drag strip and bottom inset.
 			fit := p.fitPanel
 			content.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-				fit(proactive.CompactPanelWidth, min(680, int(math.Ceil(float64(r.H)))+48))
+				fit(proactive.CompactPanelWidth, min(680, int(math.Ceil(float64(r.H)))+44))
 			})
 		}
 		content.Children(func() {
@@ -133,7 +133,11 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 				c.Key("wb-followup")
 				followInput := ui.TextInputBase(c, &p.followupDraft).
 					Width(0).Grow(1).Height(28).FontSize(13).TextColor(pal.Text).
-					Placeholder("Refine…")
+					Placeholder("Refine… (press R)")
+				if p.focusRefine {
+					followInput.AutoFocus()
+					p.focusRefine = false
+				}
 				followInput.OnSubmit(func() { p.runWorkbenchFollowup(p.followupDraft) })
 				followFocused = followInput.Focused()
 			} else {
@@ -175,6 +179,8 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 		if !p.running && !followFocused {
 			if c.Shortcut(0, ui.KeyD) && len(p.diffSpans) > 0 && p.activeKind != proactive.ActionMagicInk && p.activeKind != proactive.ActionLocal {
 				p.showDiff = !p.showDiff
+			} else if c.Shortcut(0, ui.KeyR) && len(p.conversation) > 0 && p.outputErr == "" {
+				p.focusRefine = true
 			} else if c.Shortcut(0, ui.KeyEnter) {
 				p.applyOutcomePrimary()
 			}
@@ -222,14 +228,10 @@ func (p *Plugin) stripView(c *ui.Context) {
 	ui.Row(c).Fill().Gap(6).AlignItems(ui.Center).Children(func() {
 		if main {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconKoto()).Width(16).Height(16).TextColor(pal.Orange)
-				ui.Text(c, "Koto").FontSize(13).FontWeight(600).TextColor(pal.Muted)
+				ui.Icon(c, iconKoto()).Width(15).Height(15).TextColor(pal.Orange)
+				ui.Text(c, "Koto").FontSize(12.5).FontWeight(600).TextColor(pal.Muted)
 			})
 			ui.Spacer(c)
-			c.Key("strip:history")
-			iconButton(c, pal, "History", iconHistory(), native.ButtonGhost, func() { p.showTab(tabHistory) })
-			c.Key("strip:settings")
-			iconButton(c, pal, "Settings", iconSettings(), native.ButtonGhost, func() { p.host.ShowPage(kitsettings.PageID) })
 			return
 		}
 
@@ -264,15 +266,17 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 		p.pickerIdx = max(0, len(items)-1)
 	}
 
-	ui.Column(c).FillWidth().Padding(4, 12, 10, 12).Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Padding(0).Gap(0).Children(func() {
 		if p.bridge.SupportsNative() && p.setTrigger != nil && p.setTrigger.Get() && !p.accessibilityTrusted() {
-			ui.Row(c).FillWidth().Padding(8, 10).Radius(10).Gap(10).AlignItems(ui.Center).
-				Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, "Accessibility permission is needed for the floating selection pill.").
-					FontSize(12).TextColor(pal.Text).Width(0).Grow(1)
-				native.Button(c, "Grant Access", native.ButtonSecondary).Height(26).OnClick(func() {
-					p.invalidatePermissions()
-					p.bridge.RequestAccessibility()
+			ui.Box(c).FillWidth().Padding(8, 12, 0, 12).Children(func() {
+				ui.Row(c).FillWidth().Padding(8, 10).Radius(10).Gap(10).AlignItems(ui.Center).
+					Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
+					ui.Text(c, "Accessibility permission is needed for the floating selection pill.").
+						FontSize(12).TextColor(pal.Text).Width(0).Grow(1)
+					native.Button(c, "Grant Access", native.ButtonSecondary).Height(26).OnClick(func() {
+						p.invalidatePermissions()
+						p.bridge.RequestAccessibility()
+					})
 				})
 			})
 		}
@@ -281,71 +285,71 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 			p.renderContextStrip(c, pal, text, setSource)
 		}
 
-		// ONE Unified Command Input
-		ui.Column(c).FillWidth().Padding(8, 12).Gap(6).Radius(12).
-			Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconSparkles()).Width(16).Height(16).Shrink(0).TextColor(pal.Orange)
-				placeholder := "Paste, type, or ask Koto…"
-				if hasText {
-					placeholder = "Ask Koto or filter actions…"
-				}
-				inp := ui.TextInputBase(c.Key("ask"), &p.instruction).
-					Width(0).Grow(1).Height(28).FontSize(14.5).TextColor(pal.Text).
-					Placeholder(placeholder)
-				if !p.editingSource {
-					inp.AutoFocus()
-				}
-				inp.OnChange(func() { p.pickerIdx = 0 })
-				inp.OnTextKey(func(k ui.TextKey) bool {
-					if len(items) == 0 || !hasText {
-						return false
-					}
-					if k.Key == ui.KeyDown {
-						p.pickerIdx = (p.pickerIdx + 1) % len(items)
-						return true
-					}
-					if k.Key == ui.KeyUp {
-						p.pickerIdx = (p.pickerIdx - 1 + len(items)) % len(items)
-						return true
-					}
+		// ONE Unified Command Input (flush on glass sheet)
+		ui.Row(c).FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconKoto()).Width(16).Height(16).Shrink(0).TextColor(pal.Orange)
+			placeholder := "Paste text, type, or ask Koto…"
+			if hasText {
+				placeholder = "Ask Koto or choose an action…"
+			}
+			inp := ui.TextInputBase(c.Key("ask"), &p.instruction).
+				Width(0).Grow(1).Height(28).FontSize(14.5).TextColor(pal.Text).
+				Placeholder(placeholder)
+			if !p.editingSource {
+				inp.AutoFocus()
+			}
+			inp.OnChange(func() { p.pickerIdx = 0 })
+			inp.OnTextKey(func(k ui.TextKey) bool {
+				if len(items) == 0 || !hasText {
 					return false
-				})
-				inp.OnSubmit(func() {
-					if !hasText {
-						if q := strings.TrimSpace(p.instruction); q != "" {
-							setSource(q)
-						}
-						return
-					}
-					if len(items) == 0 {
-						return
-					}
-					chosen := items[min(max(0, p.pickerIdx), len(items)-1)]
-					p.runPickerChoice(chosen)
-				})
-
-				if !hasText {
-					if !p.headless && mygo.App.IsReady() {
-						c.Key("cold:paste")
-						iconButton(c, pal, "Paste", iconPaste(), native.ButtonGhost, func() {
-							if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" {
-								setSource(clip)
-							}
-						})
-					}
-					if p.bridge.SupportsNative() {
-						c.Key("cold:ocr")
-						iconButton(c, pal, "Scan Screen (OCR)…", iconScan(), native.ButtonGhost, p.startScreenOCR)
-					}
 				}
+				if k.Key == ui.KeyDown {
+					p.pickerIdx = (p.pickerIdx + 1) % len(items)
+					return true
+				}
+				if k.Key == ui.KeyUp {
+					p.pickerIdx = (p.pickerIdx - 1 + len(items)) % len(items)
+					return true
+				}
+				return false
 			})
+			inp.OnSubmit(func() {
+				if !hasText {
+					if q := strings.TrimSpace(p.instruction); q != "" {
+						setSource(q)
+					}
+					return
+				}
+				if len(items) == 0 {
+					return
+				}
+				chosen := items[min(max(0, p.pickerIdx), len(items)-1)]
+				p.runPickerChoice(chosen)
+			})
+
+			if !hasText {
+				if !p.headless && mygo.App.IsReady() {
+					c.Key("cold:paste")
+					iconButton(c, pal, "Paste", iconPaste(), native.ButtonGhost, func() {
+						if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" {
+							setSource(clip)
+						}
+					})
+				}
+				if p.bridge.SupportsNative() {
+					c.Key("cold:ocr")
+					iconButton(c, pal, "Scan Screen (OCR)…", iconScan(), native.ButtonGhost, p.startScreenOCR)
+				}
+			}
 		})
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 
 		if !hasText && strings.TrimSpace(p.instruction) == "" {
 			p.renderColdStarters(c, pal, setSource)
 		} else if hasText {
-			p.renderActionPickerList(c, pal, items)
+			ui.Box(c).FillWidth().Padding(6).Children(func() {
+				p.renderActionPickerList(c, pal, items)
+			})
 			if p.instruction == "" && !p.editingSource {
 				for idx, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5} {
 					if idx < len(items) && c.Shortcut(0, key) {
@@ -356,12 +360,31 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 			}
 		}
 
-		ui.Row(c).FillWidth().Padding(2, 2, 0, 2).AlignItems(ui.Center).Children(func() {
-			hint := "↵ Continue  ·  Esc Dismiss"
+		// Whisper Footer
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+		ui.Row(c).FillWidth().Height(32).Padding(0, 12).Gap(4).AlignItems(ui.Center).Children(func() {
+			hint := "↵ Continue  ·  Esc"
 			if hasText {
-				hint = "↵ Run  ·  ↑↓ Move  ·  1–5 Quick run  ·  Esc Dismiss"
+				hint = "↵ Run  ·  ↑↓ Move  ·  1–5  ·  Esc"
 			}
-			ui.Text(c, hint).FontSize(11).TextColor(pal.Muted)
+			ui.Text(c, hint).FontSize(11).TextColor(pal.Faint)
+			ui.Spacer(c)
+
+			c.Key("footer:history")
+			hBtn := ui.ButtonBase(c).Label("History").Tooltip("History (⌘H)").Height(22).Padding(0, 6).Radius(6).Cursor(ui.CursorPointer)
+			if hBtn.Hovered() {
+				hBtn.Background(pal.Hover)
+			}
+			hBtn.OnClick(func() { p.showTab(tabHistory) })
+			hBtn.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconHistory()).Width(12).Height(12).TextColor(pal.Muted)
+					ui.Text(c, "History").FontSize(11).TextColor(pal.Muted)
+				})
+			})
+
+			c.Key("footer:settings")
+			iconButton(c, pal, "Settings", iconSettings(), native.ButtonGhost, func() { p.host.ShowPage(kitsettings.PageID) })
 		})
 	})
 }
@@ -376,9 +399,8 @@ func (p *Plugin) runPickerChoice(chosen quickAction) {
 }
 
 func (p *Plugin) renderContextStrip(c *ui.Context, pal native.Palette, text *string, setSource func(string)) {
-	ui.Column(c).FillWidth().Padding(6, 10).Gap(6).Radius(10).
-		Background(pal.Bg.Mix(pal.Text, 0.04)).Border(1, pal.Hairline).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).FillWidth().Padding(9, 14, 8, 14).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			srcLabel := "Source"
 			if p.selection.AppName != "" && p.selection.Text == *text {
 				srcLabel = p.selection.AppName
@@ -386,7 +408,7 @@ func (p *Plugin) renderContextStrip(c *ui.Context, pal native.Palette, text *str
 			if p.hasExternalReplaceTarget() {
 				srcLabel += " · Editable"
 			}
-			ui.Text(c, srcLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Orange).Shrink(0)
+			ui.Text(c, srcLabel).FontSize(11).FontWeight(600).TextColor(pal.Orange).Shrink(0)
 
 			c.Key("ctx:preview")
 			prev := ui.ButtonBase(c).Label("Toggle source editor").Width(0).Grow(1).Height(22).Padding(0, 4).Radius(5).Cursor(ui.CursorPointer)
@@ -420,9 +442,9 @@ func (p *Plugin) renderContextStrip(c *ui.Context, pal native.Palette, text *str
 
 		if p.editingSource {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.TextAreaBase(c.Key("wb-input-area"), text).FillWidth().Height(110).
+				ui.TextAreaBase(c.Key("wb-input-area"), text).FillWidth().Height(96).
 					Padding(8).Radius(8).Background(pal.DetailBg).Border(1, pal.Hairline).
-					FontSize(13.5).TextColor(pal.Text).Placeholder("Select anywhere or paste text here…").
+					FontSize(13).TextColor(pal.Text).Placeholder("Select anywhere or paste text here…").
 					OnChange(func() {
 						p.undoSource = ""
 						if p.selection.TargetID != 0 && *text != p.selection.Text {
@@ -436,11 +458,12 @@ func (p *Plugin) renderContextStrip(c *ui.Context, pal native.Palette, text *str
 			})
 		}
 	})
+	ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 }
 
 func (p *Plugin) renderColdStarters(c *ui.Context, pal native.Palette, setSource func(string)) {
-	ui.Column(c).FillWidth().Gap(8).Padding(2, 2).Children(func() {
-		ui.Text(c, "Try with one click").FontSize(11.5).FontWeight(500).TextColor(pal.Muted)
+	ui.Column(c).FillWidth().Gap(8).Padding(12, 14, 14, 14).Children(func() {
+		ui.Text(c, "Try with one click").FontSize(11).FontWeight(500).TextColor(pal.Faint)
 		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 			starters := []struct {
 				label, sample string
@@ -452,7 +475,7 @@ func (p *Plugin) renderColdStarters(c *ui.Context, pal native.Palette, setSource
 			for i, st := range starters {
 				sample := st.sample
 				c.Key(fmt.Sprintf("starter:%d", i))
-				native.Button(c, st.label, native.ButtonSecondary).Height(28).OnClick(func() {
+				native.Button(c, st.label, native.ButtonSecondary).Height(28).Radius(999).OnClick(func() {
 					setSource(sample)
 				})
 			}

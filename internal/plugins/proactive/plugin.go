@@ -191,6 +191,7 @@ type Plugin struct {
 	showDiff       bool
 	diffSpans      []detect.DiffSpan
 	followupDraft  string
+	focusRefine    bool
 	conversation   []llm.Message
 	calendarDraft  proactive.CalendarDraft
 	hasCalendar    bool

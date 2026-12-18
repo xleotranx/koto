@@ -21,8 +21,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const topInset = 10
-
 // Run builds plugins with a window sizing callback owned by the main thread.
 func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 	env := func(name string) string { return os.Getenv("KOTO_" + name) }
@@ -41,15 +39,11 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 	mygo.App.WhenReady(func() {
 		var s *kit.Shell
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Koto", Width: proactive.CompactPanelWidth, Height: 340, MinWidth: 480, MinHeight: 160,
-			Panel: true, Frameless: true, Transparent: true, CornerRadius: 22,
+			Title: "Koto", Width: proactive.CompactPanelWidth, Height: 340, MinWidth: proactive.CompactPanelWidth, MinHeight: 160,
+			Panel: true, Frameless: true, Transparent: true, CornerRadius: 16,
 			AlwaysOnTop: true, DisableResize: true,
 			Content: ui.View(func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() {
-					handle := ui.Box(c).FillWidth().Height(topInset).Shrink(0).DragWindow()
-					s.View(c)
-					handle.Background(native.PaletteFor(c).StripBg)
-				})
+				s.View(c)
 			}),
 		})
 		var err error
@@ -98,7 +92,7 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 		}
 		if !store.hasBackdrop {
 			if host, ok := kernel.Use(s.Kernel, shell.HostKey); ok {
-				host.SetBackdrop("solid")
+				host.SetBackdrop("glass")
 			}
 		}
 		if store.loadErr != nil {
@@ -213,7 +207,7 @@ func fitWindow(win *mygo.Window) func(int, int) {
 			if area.Width <= 0 || area.Height <= 0 {
 				return
 			}
-			next := fitBounds(b, area, width, height+topInset)
+			next := fitBounds(b, area, width, height)
 			if next != b {
 				win.SetBounds(next)
 			}

@@ -77,7 +77,7 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 
 	ui.Column(c).FillWidth().Children(func() {
 		// Minimal Top Row
-		ui.Row(c).FillWidth().Height(38).Padding(0, 12).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Height(40).Padding(0, 12).AlignItems(ui.Center).Gap(8).Children(func() {
 			c.Key("wb-back")
 			iconButton(c, pal, "Back", iconBack(), native.ButtonGhost, func() { p.viewSource = true })
 			if hasAct {
@@ -128,7 +128,7 @@ func (p *Plugin) renderOutput(c *ui.Context, pal native.Palette) {
 		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 
 		// Direct Result Body (no nested card inside the glass sheet)
-		ui.Column(c).FillWidth().Padding(14, 16).Gap(10).Children(func() {
+		ui.Column(c).FillWidth().Padding(16, 18).Gap(10).Children(func() {
 			if p.outputNeedsKey {
 				p.renderInlineKeyRecovery(c, pal)
 				return
@@ -348,8 +348,11 @@ func (p *Plugin) historyView(c *ui.Context) {
 }
 
 func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.HistoryEntry) {
-	ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(9).
-		Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+	row := ui.Column(c).FillWidth().Padding(9, 10).Gap(4).Radius(9)
+	if row.Hovered() {
+		row.Background(pal.Hover)
+	}
+	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, e.ActionName).FontSize(12).FontWeight(600).TextColor(pal.Orange)
 			if e.SourceApp != "" {

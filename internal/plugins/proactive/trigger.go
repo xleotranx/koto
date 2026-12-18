@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	pillHeight    = 34
+	pillHeight    = 32
 	pillGap       = 14
 	pillMaxLabel  = 180
 	dropWidth     = 248
@@ -47,7 +47,7 @@ func (p *Plugin) initTriggerSurfaces() {
 		DisableMinimize:   true,
 		DisableMaximize:   true,
 		DisableFullScreen: true,
-		CornerRadius:      17,
+		CornerRadius:      16,
 		Vibrancy:          mygo.VibrancyGlass,
 		Content:           ui.View(p.pillView),
 	})
@@ -470,20 +470,20 @@ func (p *Plugin) pillView(c *ui.Context) {
 		qa.Icon = "chat"
 	}
 
-	const pad, btnPad, icon, gap = 4, 9, 14, 5
+	const pad, btnPad, icon, gap = 3, 9, 14, 5
 	nameW, _ := c.MeasureText(0, ui.Span{Text: qa.Label, Size: 12, Weight: 500})
 	labelW := min(math.Ceil(float64(nameW))+1, pillMaxLabel)
-	chevronBtnW := 26.0
+	chevronBtnW := 24.0
 	mainBtnW := labelW + icon + gap + 2*btnPad
 	p.fitPill(int(mainBtnW + chevronBtnW + 2*pad + 2 + 1 + 2*2))
 
-	root := ui.Row(c).Fill().Padding(4, pad).Gap(2).AlignItems(ui.Center).
-		Background(pal.PanelBg).Border(1, pal.Hairline).Radius(17)
+	root := ui.Row(c).Fill().Padding(3, pad).Gap(2).AlignItems(ui.Center).
+		Background(pal.PanelBg).Border(1, pal.Hairline).Radius(16)
 	p.pillHovered = root.Hovered()
 
 	root.Children(func() {
 		c.Key("pill:primary")
-		qBtn := ui.ButtonBase(c).Label(qa.Label).Width(float32(mainBtnW)).Shrink(0).Height(26).Radius(13).
+		qBtn := ui.ButtonBase(c).Label(qa.Label).Width(float32(mainBtnW)).Shrink(0).Height(24).Radius(12).
 			Center().Cursor(ui.CursorPointer)
 		if qBtn.Hovered() {
 			qBtn.Background(pal.Hover)
@@ -503,7 +503,7 @@ func (p *Plugin) pillView(c *ui.Context) {
 		ui.Box(c).Width(1).Height(14).Shrink(0).Background(pal.Hairline)
 
 		c.Key("pill:menu")
-		cBtn := ui.ButtonBase(c).Label("Quick actions").Tooltip("Quick actions").Width(float32(chevronBtnW)).Shrink(0).Height(26).Radius(13).
+		cBtn := ui.ButtonBase(c).Label("Quick actions").Tooltip("Quick actions").Width(float32(chevronBtnW)).Shrink(0).Height(24).Radius(12).
 			Center().Cursor(ui.CursorPointer)
 		if cBtn.Hovered() || p.dropdownOpen {
 			cBtn.Background(pal.Hover)
