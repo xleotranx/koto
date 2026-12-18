@@ -2,6 +2,7 @@ package proactive
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -121,6 +122,7 @@ func (p *Plugin) resetWorkbenchOutcome() {
 	p.running = false
 	p.outputText = ""
 	p.outputErr = ""
+	p.outputNeedsKey = false
 	p.elapsedMs = 0
 	p.showDiff = false
 	p.diffSpans = nil
@@ -149,6 +151,8 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	gen := p.runGen
 
 	p.resetWorkbenchOutcome()
+	actCopy := act
+	p.lastRunAction = &actCopy
 	p.selectedAction = act.ID
 	p.activeTitle = act.Name
 	p.activeKind = act.Kind
@@ -197,6 +201,7 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	}, func(res llmResult, err error) {
 		p.running = false
 		if err != nil {
+			p.outputNeedsKey = errors.Is(err, llm.ErrMissingKey) || errors.Is(err, llm.ErrInvalidKey)
 			p.outputErr = friendlyLLMError(err)
 			return
 		}
@@ -204,6 +209,9 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 		p.elapsedMs = res.ElapsedMs
 		p.conversation = append(p.conversation, llm.Message{Role: "assistant", Content: res.Text})
 		p.diffSpans = detect.WordDiff(text, res.Text)
+		if isGhostEditAction(act.ID) && len(p.diffSpans) > 0 {
+			p.showDiff = true
+		}
 		if act.Kind == proactive.ActionOS && act.PresetID == "calendar-event" {
 			if draft, ok := ParseCalendarDraft(res.Text); ok {
 				p.calendarDraft = draft
@@ -252,6 +260,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 	}, func(out agent.Outcome, err error) {
 		p.running = false
 		if err != nil {
+			p.outputNeedsKey = errors.Is(err, llm.ErrMissingKey) || errors.Is(err, llm.ErrInvalidKey)
 			p.outputErr = friendlyLLMError(err)
 			return
 		}
@@ -336,6 +345,7 @@ func (p *Plugin) runWorkbenchFollowup(instruction string) {
 	}, func(res llmResult, err error) {
 		p.running = false
 		if err != nil {
+			p.outputNeedsKey = errors.Is(err, llm.ErrMissingKey) || errors.Is(err, llm.ErrInvalidKey)
 			p.outputErr = friendlyLLMError(err)
 			return
 		}
@@ -360,6 +370,15 @@ func (p *Plugin) runWorkbenchFollowup(instruction string) {
 		}
 		p.autoCopyWorkbench(act)
 	})
+}
+
+func isGhostEditAction(id string) bool {
+	switch id {
+	case "rewrite", "make-concise", "fix-grammar", "polish-prompt", "custom-edit":
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Plugin) hasExternalReplaceTarget() bool {

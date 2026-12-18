@@ -96,6 +96,11 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 		if err := s.Start(); err != nil {
 			log.Fatal(err)
 		}
+		if !store.hasBackdrop {
+			if host, ok := kernel.Use(s.Kernel, shell.HostKey); ok {
+				host.SetBackdrop("solid")
+			}
+		}
 		if store.loadErr != nil {
 			storeErr = store.loadErr
 		}

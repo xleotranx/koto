@@ -2,6 +2,7 @@ package proactive
 
 import (
 	_ "embed"
+	"fmt"
 	"math"
 	"strings"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	kitsettings "github.com/xleotranx/wada-kit/contract/settings"
-	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 )
 
@@ -31,6 +31,8 @@ func (p *Plugin) setSource(text string) {
 	p.suggestions = nil
 	p.lastInputHash = ""
 	p.undoSource = ""
+	p.editingSource = false
+	p.pickerIdx = 0
 	p.inputText = text
 	p.instruction = ""
 }
@@ -63,13 +65,13 @@ func (p *Plugin) runView(c *ui.Context) {
 	p.refreshWorkbenchSuggestions()
 	result := p.hasOutcome() && !p.viewSource
 	ui.Scroll(c.Key("wb-run")).Fill().Children(func() {
-		content := ui.Column(c.Key("panel-body")).FillWidth().Padding(12, 0, 0, 0)
+		content := ui.Column(c.Key("panel-body")).FillWidth()
 		if p.fitPanel != nil {
 			// Measure the intrinsic content inside the scroll view, including the
-			// shell's 40-point drag strip and eight-point bottom inset.
+			// shell's drag strip and bottom inset.
 			fit := p.fitPanel
 			content.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-				fit(proactive.CompactPanelWidth, min(720, int(math.Ceil(float64(r.H)))+48))
+				fit(proactive.CompactPanelWidth, min(680, int(math.Ceil(float64(r.H)))+48))
 			})
 		}
 		content.Children(func() {
@@ -78,7 +80,6 @@ func (p *Plugin) runView(c *ui.Context) {
 				return
 			}
 			p.sourceView(c, pal)
-			p.askView(c, pal)
 		})
 	})
 }
@@ -88,37 +89,96 @@ func (p *Plugin) outcomeFooterIsText() bool {
 		!p.hasCalendar && p.activeKind != proactive.ActionMagicInk
 }
 
+func (p *Plugin) applyOutcomePrimary() {
+	if p.running || p.outputNeedsKey {
+		return
+	}
+	if p.hasCalendar {
+		p.confirmWorkbenchCalendar()
+		return
+	}
+	if p.outcomeFooterIsText() {
+		if p.hasExternalReplaceTarget() {
+			p.replaceExternalSelection()
+			return
+		}
+		p.copyCanvasText(p.outputText)
+		return
+	}
+	if p.outputText != "" && p.activeKind != proactive.ActionMagicInk {
+		p.copyCanvasText(p.outputText)
+	}
+}
+
 func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
-	ui.Column(c).FillWidth().Padding(0, 12, 18, 12).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().Children(func() {
 		p.renderOutput(c, pal)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+
+		if p.outputNeedsKey {
+			return
+		}
+		if p.hasCalendar && !p.running {
+			return
+		}
+
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+		followFocused := false
+		ui.Row(c).FillWidth().Height(46).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			if p.running {
+				ui.Spacer(c)
 				iconButton(c, pal, "Stop", iconStop(), native.ButtonSecondary, p.cancelWorkbenchRun)
 				return
 			}
+			if len(p.conversation) > 0 && p.outputErr == "" {
+				c.Key("wb-followup")
+				followInput := ui.TextInputBase(c, &p.followupDraft).
+					Width(0).Grow(1).Height(28).FontSize(13).TextColor(pal.Text).
+					Placeholder("Refine…")
+				followInput.OnSubmit(func() { p.runWorkbenchFollowup(p.followupDraft) })
+				followFocused = followInput.Focused()
+			} else {
+				ui.Spacer(c)
+			}
+
 			if p.outcomeFooterIsText() {
 				if p.hasExternalReplaceTarget() {
-					native.Button(c, "Replace", native.ButtonPrimary).
+					c.Key("out:copy")
+					native.Button(c, "Copy", native.ButtonGhost).Height(28).OnClick(func() {
+						p.copyCanvasText(p.outputText)
+					})
+					c.Key("out:replace")
+					native.Button(c, "Replace", native.ButtonPrimary).Height(28).
 						Tooltip("Replace in " + p.sourceAppName()).
 						OnClick(p.replaceExternalSelection)
-					native.Button(c, "Copy", native.ButtonSecondary).OnClick(func() {
-						p.copyCanvasText(p.outputText)
-					})
 				} else {
-					native.Button(c, "Copy", native.ButtonPrimary).OnClick(func() {
-						p.copyCanvasText(p.outputText)
-					})
 					if p.selection.Source != "selection" {
-						native.Button(c, "Replace", native.ButtonSecondary).OnClick(func() {
+						c.Key("out:replace")
+						native.Button(c, "Replace", native.ButtonGhost).Height(28).OnClick(func() {
 							old := p.inputText
 							p.setSource(p.outputText)
 							p.undoSource = old
 						})
 					}
+					c.Key("out:copy")
+					native.Button(c, "Copy", native.ButtonPrimary).Height(28).OnClick(func() {
+						p.copyCanvasText(p.outputText)
+					})
 				}
+			} else if p.outputText != "" && p.activeKind != proactive.ActionMagicInk {
+				c.Key("out:copy")
+				native.Button(c, "Copy", native.ButtonPrimary).Height(28).OnClick(func() {
+					p.copyCanvasText(p.outputText)
+				})
 			}
-			iconButton(c, pal, "Edit source", iconPen(), native.ButtonGhost, func() { p.viewSource = true })
 		})
+
+		if !p.running && !followFocused {
+			if c.Shortcut(0, ui.KeyD) && len(p.diffSpans) > 0 && p.activeKind != proactive.ActionMagicInk && p.activeKind != proactive.ActionLocal {
+				p.showDiff = !p.showDiff
+			} else if c.Shortcut(0, ui.KeyEnter) {
+				p.applyOutcomePrimary()
+			}
+		}
 	})
 }
 
@@ -135,98 +195,80 @@ func (p *Plugin) showTab(tab workbenchTab) {
 	p.host.SetHidden(false)
 }
 
-func (p *Plugin) panelMenu(m *ui.Menu) {
-	if m.Item("Actions").Trailing("⌘1").Chosen() {
-		p.showTab(tabRun)
-	}
-	if m.Item("History").Trailing("⌘2").Chosen() {
-		p.showTab(tabHistory)
-	}
-	m.Separator()
-	if p.bridge.SupportsNative() && m.Item("Scan Screen (OCR)…").Trailing("⇧⌘O").Chosen() {
-		p.startScreenOCR()
-	}
-	if m.Item("Settings…").Chosen() {
-		p.host.ShowPage(kitsettings.PageID)
-	}
-	if m.Item("Plugin diagnostics").Chosen() {
-		for _, cmd := range kernel.Items(p.ctx, kernel.Commands) {
-			if cmd.ID == "inspector.open" {
-				kernel.Invoke(p.ctx, cmd, func(v kernel.Command) { v.Run() })
-				break
-			}
-		}
-	}
-	m.Separator()
-	if m.Item("Quit Koto").Chosen() {
-		mygo.App.Quit()
-	}
-}
-
 // The shell's draggable strip is the panel header on every page.
 func (p *Plugin) stripView(c *ui.Context) {
 	pal := native.PaletteFor(c)
-	main := p.host.Page() == workbenchPageID && p.activeTab == tabRun
+	page := p.host.Page()
+	main := page == workbenchPageID && p.activeTab == tabRun
 	if c.Shortcut(ui.Cmd, ui.KeyW) {
 		p.host.SetHidden(true)
 	} else if c.Shortcut(0, ui.KeyEscape) {
-		if p.editing {
+		switch {
+		case p.editing:
 			p.closeActionEditor()
-		} else {
+		case !main:
+			p.showTab(tabRun)
+		case p.hasOutcome() && !p.viewSource:
+			p.viewSource = true
+		default:
 			p.host.SetHidden(true)
 		}
 	}
-	if !main && p.fitPanel != nil {
-		p.fitPanel(proactive.PanelWidth, 680)
+	if page != workbenchPageID && p.fitPanel != nil {
+		p.fitPanel(proactive.PanelWidth, 600)
+	} else if page == workbenchPageID && p.activeTab == tabHistory && p.fitPanel != nil {
+		p.fitPanel(proactive.CompactPanelWidth, 540)
 	}
-	ui.Row(c).Fill().Gap(4).AlignItems(ui.Center).Children(func() {
-		brand := ui.ButtonBase(c.Key("koto-menu")).Label("Koto menu").Height(34).Padding(0, 6).Radius(8).Cursor(ui.CursorPointer).Menu(p.panelMenu)
-		if brand.Hovered() {
-			brand.Background(pal.Hover)
+	ui.Row(c).Fill().Gap(6).AlignItems(ui.Center).Children(func() {
+		if main {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconKoto()).Width(16).Height(16).TextColor(pal.Orange)
+				ui.Text(c, "Koto").FontSize(13).FontWeight(600).TextColor(pal.Muted)
+			})
+			ui.Spacer(c)
+			c.Key("strip:history")
+			iconButton(c, pal, "History", iconHistory(), native.ButtonGhost, func() { p.showTab(tabHistory) })
+			c.Key("strip:settings")
+			iconButton(c, pal, "Settings", iconSettings(), native.ButtonGhost, func() { p.host.ShowPage(kitsettings.PageID) })
+			return
 		}
-		brand.Children(func() {
-			ui.Row(c).FillHeight().Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconKoto()).Width(22).Height(22).TextColor(pal.Orange)
-				ui.Text(c, "Koto").FontSize(16).FontWeight(650).TextColor(pal.Text)
-				ui.Icon(c, iconDown()).Width(11).Height(11).TextColor(pal.Muted)
+
+		c.Key("strip:back")
+		back := native.Button(c, "", native.ButtonGhost).Label("Back").Tooltip("Back to Koto (Esc)").Height(28).Padding(0, 8).Center().Shrink(0)
+		back.Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconBack()).Width(14).Height(14).TextColor(pal.Text)
+				ui.Text(c, "Back").FontSize(12.5).FontWeight(500).TextColor(pal.Text)
 			})
 		})
-		if !main {
-			ui.Spacer(c)
-			back := native.Button(c, "", native.ButtonGhost).Label("‹  Back to Actions").Tooltip("Actions").Height(30).Padding(0, 8).Center().Shrink(0)
-			back.Children(func() { ui.Icon(c, iconBack()).Width(16).Height(16).TextColor(pal.Text) })
-			back.OnClick(func() { p.showTab(tabRun) })
+		back.OnClick(func() { p.showTab(tabRun) })
+
+		title := "Settings"
+		if p.activeTab == tabHistory && page == workbenchPageID {
+			title = "History"
 		}
+		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.Muted)
 		ui.Spacer(c)
-		themeIcon := iconMoon()
-		if c.Theme().Dark {
-			themeIcon = iconSun()
-		}
-		iconButton(c, pal, "Switch appearance", themeIcon, native.ButtonGhost, func() {
-			if c.Theme().Dark {
-				p.host.SetAppearance("light")
-			} else {
-				p.host.SetAppearance("dark")
-			}
-		})
-		iconButton(c, pal, "Hide Koto", iconClose(), native.ButtonGhost, func() { p.host.SetHidden(true) })
 	})
 }
 
 func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 	text, setSource := &p.inputText, p.setSource
+	hasText := strings.TrimSpace(*text) != ""
 	sel := p.selection
 	if sel.Text != *text {
 		sel = proactive.SelectionContext{Text: *text, Source: "canvas"}
 	}
-	primary := p.resolveInstantAction(sel, p.suggestions)
-	dropdownItems := p.buildDropdownItems(p.suggestions, primary.ID, "")
+	items := p.pickerActions(sel, p.suggestions, p.instruction)
+	if p.pickerIdx >= len(items) {
+		p.pickerIdx = max(0, len(items)-1)
+	}
 
-	ui.Column(c).FillWidth().Padding(0, 12, 16, 12).Gap(14).Children(func() {
+	ui.Column(c).FillWidth().Padding(4, 12, 10, 12).Gap(10).Children(func() {
 		if p.bridge.SupportsNative() && p.setTrigger != nil && p.setTrigger.Get() && !p.accessibilityTrusted() {
-			ui.Row(c).FillWidth().Padding(8, 12).Radius(10).Gap(10).AlignItems(ui.Center).
+			ui.Row(c).FillWidth().Padding(8, 10).Radius(10).Gap(10).AlignItems(ui.Center).
 				Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, "Accessibility permission is needed for the floating selection button.").
+				ui.Text(c, "Accessibility permission is needed for the floating selection pill.").
 					FontSize(12).TextColor(pal.Text).Width(0).Grow(1)
 				native.Button(c, "Grant Access", native.ButtonSecondary).Height(26).OnClick(func() {
 					p.invalidatePermissions()
@@ -234,115 +276,240 @@ func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 				})
 			})
 		}
-		ui.Column(c).FillWidth().Padding(12, 14, 14, 14).Gap(6).Radius(14).Background(pal.Bg.Mix(pal.Text, .045)).Border(1, pal.Hairline).Children(func() {
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				headerLabel := "Selected text"
-				if p.selection.AppName != "" && p.selection.Text == *text {
-					headerLabel = "From " + p.selection.AppName
-				}
-				ui.Text(c, headerLabel).FontSize(12.5).FontWeight(500).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
-				if p.viewSource {
-					iconButton(c, pal, "Result", iconEye(), native.ButtonGhost, func() { p.viewSource = false })
-				}
-				if p.undoSource != "" {
-					iconButton(c, pal, "Undo", iconUndo(), native.ButtonGhost, func() { setSource(p.undoSource) })
-				}
-				if !p.headless && mygo.App.IsReady() {
-					iconButton(c, pal, "Paste", iconPaste(), native.ButtonGhost, func() {
-						if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" {
-							setSource(clip)
-						}
-					})
-				}
-				if *text != "" {
-					iconButton(c, pal, "Copy", iconCopy(), native.ButtonGhost, func() { p.copyCanvasText(*text) })
-					iconButton(c, pal, "Clear", iconClose(), native.ButtonGhost, func() { setSource("") })
-				}
-			})
 
-			// Bound measurement for large pastes. Text beyond the visible area
-			// stays available through the editor's own scrolling.
-			height := float32(180)
-			if len(*text) < 4096 {
-				width, _ := c.Size()
-				_, measured := c.MeasureText(max(1, width-72), ui.Span{Text: *text, Size: 16})
-				height = max(84, min(180, measured+6))
-			}
-			ui.TextAreaBase(c.Key("wb-input-area"), text).FillWidth().Height(height).FontSize(16).TextColor(pal.Text).Placeholder("Select anywhere or paste text here…").OnChange(func() {
-				p.undoSource = ""
-				if p.selection.TargetID != 0 && *text != p.selection.Text {
-					p.bridge.ReleaseTarget(p.selection.TargetID)
-					p.selection = proactive.SelectionContext{}
+		if hasText {
+			p.renderContextStrip(c, pal, text, setSource)
+		}
+
+		// ONE Unified Command Input
+		ui.Column(c).FillWidth().Padding(8, 12).Gap(6).Radius(12).
+			Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconSparkles()).Width(16).Height(16).Shrink(0).TextColor(pal.Orange)
+				placeholder := "Paste, type, or ask Koto…"
+				if hasText {
+					placeholder = "Ask Koto or filter actions…"
 				}
-				if p.viewSource {
-					p.resetWorkbenchOutcome()
+				inp := ui.TextInputBase(c.Key("ask"), &p.instruction).
+					Width(0).Grow(1).Height(28).FontSize(14.5).TextColor(pal.Text).
+					Placeholder(placeholder)
+				if !p.editingSource {
+					inp.AutoFocus()
+				}
+				inp.OnChange(func() { p.pickerIdx = 0 })
+				inp.OnTextKey(func(k ui.TextKey) bool {
+					if len(items) == 0 || !hasText {
+						return false
+					}
+					if k.Key == ui.KeyDown {
+						p.pickerIdx = (p.pickerIdx + 1) % len(items)
+						return true
+					}
+					if k.Key == ui.KeyUp {
+						p.pickerIdx = (p.pickerIdx - 1 + len(items)) % len(items)
+						return true
+					}
+					return false
+				})
+				inp.OnSubmit(func() {
+					if !hasText {
+						if q := strings.TrimSpace(p.instruction); q != "" {
+							setSource(q)
+						}
+						return
+					}
+					if len(items) == 0 {
+						return
+					}
+					chosen := items[min(max(0, p.pickerIdx), len(items)-1)]
+					p.runPickerChoice(chosen)
+				})
+
+				if !hasText {
+					if !p.headless && mygo.App.IsReady() {
+						c.Key("cold:paste")
+						iconButton(c, pal, "Paste", iconPaste(), native.ButtonGhost, func() {
+							if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" {
+								setSource(clip)
+							}
+						})
+					}
+					if p.bridge.SupportsNative() {
+						c.Key("cold:ocr")
+						iconButton(c, pal, "Scan Screen (OCR)…", iconScan(), native.ButtonGhost, p.startScreenOCR)
+					}
 				}
 			})
 		})
 
-		// Split Button: [ Default Action | ▾ ]
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Radius(10).Background(pal.Orange).Children(func() {
-				c.Key("split:primary")
-				mainBtn := ui.ButtonBase(c).Label(primary.Label).Height(34).Padding(0, 14).Cursor(ui.CursorPointer).Center()
-				if mainBtn.Hovered() {
-					mainBtn.Background(pal.Text.Alpha(0.08))
-				}
-				mainBtn.OnClick(func() {
-					if strings.TrimSpace(*text) == "" {
-						p.host.Toast(ui.Toast{Title: "Add text first"})
-						return
+		if !hasText && strings.TrimSpace(p.instruction) == "" {
+			p.renderColdStarters(c, pal, setSource)
+		} else if hasText {
+			p.renderActionPickerList(c, pal, items)
+			if p.instruction == "" && !p.editingSource {
+				for idx, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5} {
+					if idx < len(items) && c.Shortcut(0, key) {
+						p.runPickerChoice(items[idx])
+						break
 					}
-					p.runQuickAction(primary)
-				})
-				mainBtn.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, actionIcon(primary.Icon)).Width(15).Height(15).TextColor(pal.Bg)
-						ui.Text(c, primary.Label).FontSize(13.5).FontWeight(600).TextColor(pal.Bg)
-					})
-				})
-
-				ui.Box(c).Width(1).Height(20).Shrink(0).Background(pal.Bg.Alpha(0.25))
-
-				c.Key("split:menu")
-				dropBtn := ui.ButtonBase(c).Label("More actions").Tooltip("Quick actions").Height(34).Width(32).Cursor(ui.CursorPointer).Center().
-					Menu(func(m *ui.Menu) {
-						for _, item := range dropdownItems {
-							it := item
-							if m.Item(it.Label).Chosen() {
-								if strings.TrimSpace(*text) == "" {
-									p.host.Toast(ui.Toast{Title: "Add text first"})
-									return
-								}
-								p.runQuickAction(it)
-							}
-						}
-						m.Separator()
-						if m.Item("Customize Quick Actions…").Chosen() {
-							p.host.ShowPage(kitsettings.PageID)
-						}
-					})
-				if dropBtn.Hovered() {
-					dropBtn.Background(pal.Text.Alpha(0.08))
 				}
-				dropBtn.Children(func() {
-					ui.Icon(c, iconDown()).Width(13).Height(13).TextColor(pal.Bg)
-				})
+			}
+		}
+
+		ui.Row(c).FillWidth().Padding(2, 2, 0, 2).AlignItems(ui.Center).Children(func() {
+			hint := "↵ Continue  ·  Esc Dismiss"
+			if hasText {
+				hint = "↵ Run  ·  ↑↓ Move  ·  1–5 Quick run  ·  Esc Dismiss"
+			}
+			ui.Text(c, hint).FontSize(11).TextColor(pal.Muted)
+		})
+	})
+}
+
+func (p *Plugin) runPickerChoice(chosen quickAction) {
+	if chosen.ID == "custom-ask" {
+		p.ask()
+		return
+	}
+	p.instruction = ""
+	p.runQuickAction(chosen)
+}
+
+func (p *Plugin) renderContextStrip(c *ui.Context, pal native.Palette, text *string, setSource func(string)) {
+	ui.Column(c).FillWidth().Padding(6, 10).Gap(6).Radius(10).
+		Background(pal.Bg.Mix(pal.Text, 0.04)).Border(1, pal.Hairline).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			srcLabel := "Source"
+			if p.selection.AppName != "" && p.selection.Text == *text {
+				srcLabel = p.selection.AppName
+			}
+			if p.hasExternalReplaceTarget() {
+				srcLabel += " · Editable"
+			}
+			ui.Text(c, srcLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Orange).Shrink(0)
+
+			c.Key("ctx:preview")
+			prev := ui.ButtonBase(c).Label("Toggle source editor").Width(0).Grow(1).Height(22).Padding(0, 4).Radius(5).Cursor(ui.CursorPointer)
+			if prev.Hovered() {
+				prev.Background(pal.Hover)
+			}
+			prev.OnClick(func() { p.editingSource = !p.editingSource })
+			prev.Children(func() {
+				ui.Text(c, previewLine(*text, 52)).FontSize(12).TextColor(pal.Muted).SingleLine().FillWidth()
 			})
-			ui.Spacer(c)
-			if p.bridge.SupportsNative() {
-				iconButton(c, pal, "Scan Screen (OCR)…", iconSearch(), native.ButtonGhost, p.startScreenOCR)
+
+			if p.viewSource && p.hasOutcome() {
+				c.Key("ctx:result")
+				iconButton(c, pal, "Result", iconEye(), native.ButtonGhost, func() { p.viewSource = false })
+			}
+			if p.undoSource != "" {
+				c.Key("ctx:undo")
+				iconButton(c, pal, "Undo", iconUndo(), native.ButtonGhost, func() { setSource(p.undoSource) })
+			}
+			editLbl := "Edit"
+			if p.editingSource {
+				editLbl = "Done"
+			}
+			c.Key("ctx:edit")
+			native.Button(c, editLbl, native.ButtonGhost).Height(22).Padding(0, 6).OnClick(func() {
+				p.editingSource = !p.editingSource
+			})
+			c.Key("ctx:clear")
+			iconButton(c, pal, "Clear", iconClose(), native.ButtonGhost, func() { setSource("") })
+		})
+
+		if p.editingSource {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.TextAreaBase(c.Key("wb-input-area"), text).FillWidth().Height(110).
+					Padding(8).Radius(8).Background(pal.DetailBg).Border(1, pal.Hairline).
+					FontSize(13.5).TextColor(pal.Text).Placeholder("Select anywhere or paste text here…").
+					OnChange(func() {
+						p.undoSource = ""
+						if p.selection.TargetID != 0 && *text != p.selection.Text {
+							p.bridge.ReleaseTarget(p.selection.TargetID)
+							p.selection = proactive.SelectionContext{}
+						}
+						if p.viewSource {
+							p.resetWorkbenchOutcome()
+						}
+					})
+			})
+		}
+	})
+}
+
+func (p *Plugin) renderColdStarters(c *ui.Context, pal native.Palette, setSource func(string)) {
+	ui.Column(c).FillWidth().Gap(8).Padding(2, 2).Children(func() {
+		ui.Text(c, "Try with one click").FontSize(11.5).FontWeight(500).TextColor(pal.Muted)
+		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+			starters := []struct {
+				label, sample string
+			}{
+				{"Improve a draft", "We basically wanted to let everyone know that the Koto beta is going to be ready next week, and we think it will help people save a bunch of time."},
+				{"Format messy JSON", `{"service":"koto","status":"ok","latency_ms":0,"features":["ghost_edit","living_actions","magic_ink"]}`},
+				{"Make a checklist", "Review Koto minimal UI\nVerify 0ms JSON and Clean Link\nPolish dark mode contrast\nShip release"},
+			}
+			for i, st := range starters {
+				sample := st.sample
+				c.Key(fmt.Sprintf("starter:%d", i))
+				native.Button(c, st.label, native.ButtonSecondary).Height(28).OnClick(func() {
+					setSource(sample)
+				})
 			}
 		})
 	})
 }
 
-func (p *Plugin) askView(c *ui.Context, pal native.Palette) {
-	ui.Row(c).FillWidth().BorderColor(pal.Hairline).BorderWidth(1, 0, 0, 0).Padding(10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, iconSparkles()).Width(18).Height(18).TextColor(pal.Orange)
-		ui.TextInputBase(c.Key("ask"), &p.instruction).Width(0).Grow(1).Height(30).FontSize(15).TextColor(pal.Text).Placeholder("Ask Koto…").OnSubmit(p.ask)
-		sendBtn := native.Button(c, "", native.ButtonPrimary).Label("Send").Tooltip("Send").Radius(16).Padding(0).Width(32).Height(32).Center().Shrink(0).Disabled(strings.TrimSpace(p.instruction) == "" || strings.TrimSpace(p.inputText) == "")
-		sendBtn.Children(func() { ui.Icon(c, iconSend()).Width(14).Height(14).TextColor(pal.Bg) })
-		sendBtn.OnClick(p.ask)
+func (p *Plugin) renderActionPickerList(c *ui.Context, pal native.Palette, items []quickAction) {
+	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		for idx, item := range items {
+			it := item
+			i := idx
+			c.Key("pick:" + it.ID)
+			btn := ui.ButtonBase(c).Label(it.Label).FillWidth().Height(36).Padding(0, 10).Radius(9).Cursor(ui.CursorPointer)
+			active := i == p.pickerIdx || btn.Hovered()
+			if active {
+				btn.Background(pal.Hover)
+			}
+			btn.OnClick(func() { p.runPickerChoice(it) })
+			btn.Children(func() {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					icoColor := pal.Muted
+					if active || it.IsAI || it.Suggestion != nil {
+						icoColor = pal.Orange
+					}
+					ui.Icon(c, actionIcon(it.Icon)).Width(14).Height(14).Shrink(0).TextColor(icoColor)
+					ui.Text(c, it.Label).FontSize(13).FontWeight(500).TextColor(pal.Text).SingleLine().Shrink(0)
+
+					sub := ""
+					if it.Suggestion != nil {
+						sub = it.Suggestion.Subtitle
+					} else if it.Action != nil {
+						sub = it.Action.Description
+					}
+					if sub != "" {
+						ui.Text(c, previewLine(sub, 44)).FontSize(11.5).TextColor(pal.Faint).Width(0).Grow(1).SingleLine()
+					} else {
+						ui.Spacer(c)
+					}
+
+					if it.Suggestion != nil && it.Suggestion.Kind == proactive.ActionLocal {
+						ui.Box(c).Padding(2, 6).Radius(999).Background(pal.GreenBadge.Alpha(0.12)).Children(func() {
+							ui.Text(c, "0 ms").FontSize(10.5).FontWeight(600).TextColor(pal.GreenBadge)
+						})
+					} else if it.IsAI {
+						ui.Text(c, "AI").FontSize(10.5).FontWeight(600).TextColor(pal.Orange)
+					}
+
+					hint := fmt.Sprintf("%d", i+1)
+					if i == p.pickerIdx {
+						hint = "↵"
+					}
+					ui.Box(c).Padding(1, 5).Radius(5).Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+						ui.Text(c, hint).FontSize(10.5).FontWeight(500).TextColor(pal.Muted)
+					})
+				})
+			})
+		}
 	})
 }

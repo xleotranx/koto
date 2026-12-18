@@ -119,7 +119,8 @@ func (s *sqliteStore) Close() error { return s.db.Close() }
 // Switch both reads and writes so defaults never overwrite unread settings.
 type appStore struct {
 	kernel.Store
-	loadErr error
+	loadErr     error
+	hasBackdrop bool
 }
 
 func (s *appStore) Load(ctx context.Context) ([]kernel.Value, error) {
@@ -128,6 +129,12 @@ func (s *appStore) Load(ctx context.Context) ([]kernel.Value, error) {
 		s.loadErr = err
 		s.Store = &memoryStore{}
 		return nil, nil
+	}
+	for _, v := range values {
+		if v.Namespace == "shell" && v.Key == "backdrop" {
+			s.hasBackdrop = true
+			break
+		}
 	}
 	return values, nil
 }

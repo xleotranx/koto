@@ -255,7 +255,9 @@ func (p *Plugin) triggerFromShortcut() {
 				TargetID: raw.TargetID,
 				Source:   "selection",
 			}
-			p.showPillForSelection(out.pt, false, sel)
+			p.selSuggestions = p.computeSuggestions(sel)
+			p.pillPrimary = p.resolveInstantAction(sel, p.selSuggestions)
+			p.openPanelForSelection(sel, out.pt)
 			return
 		}
 		p.bridge.ReleaseTarget(raw.TargetID)
@@ -318,6 +320,13 @@ func (p *Plugin) fitDropdown(height int) {
 }
 
 func (p *Plugin) togglePillDropdown() {
+	if p.panel != nil {
+		sel := p.selection
+		pt := p.triggerPt
+		p.hideTriggerWindowsOnly()
+		p.openPanelForSelection(sel, pt)
+		return
+	}
 	p.dropdownOpen = !p.dropdownOpen
 	if p.dropWin == nil {
 		return

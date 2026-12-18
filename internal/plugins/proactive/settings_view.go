@@ -127,6 +127,60 @@ func (p *Plugin) closeActionEditor() {
 	p.editing = false
 }
 
+func actionKindLabel(k proactive.ActionKind) string {
+	switch k {
+	case proactive.ActionMagicInk:
+		return "Interactive Widget"
+	case proactive.ActionOS:
+		return "macOS Action"
+	case proactive.ActionAgent:
+		return "Smart Agent"
+	case proactive.ActionLocal:
+		return "Instant Transform"
+	case proactive.ActionAI:
+		return "Text (AI)"
+	default:
+		return "Text (AI)"
+	}
+}
+
+func actionKindFromLabel(label string) proactive.ActionKind {
+	switch label {
+	case "Interactive Widget":
+		return proactive.ActionMagicInk
+	case "macOS Action":
+		return proactive.ActionOS
+	case "Smart Agent":
+		return proactive.ActionAgent
+	default:
+		return proactive.ActionAI
+	}
+}
+
+func outputModeLabel(m proactive.OutputMode) string {
+	switch m {
+	case proactive.OutputReplace:
+		return "Replace text"
+	case proactive.OutputCopy:
+		return "Auto-copy"
+	case proactive.OutputShow:
+		return "Show result"
+	default:
+		return "Show result"
+	}
+}
+
+func outputModeFromLabel(label string) proactive.OutputMode {
+	switch label {
+	case "Replace text":
+		return proactive.OutputReplace
+	case "Auto-copy":
+		return proactive.OutputCopy
+	default:
+		return proactive.OutputShow
+	}
+}
+
 func (p *Plugin) settingsActionsView(c *ui.Context) {
 	pal := native.PaletteFor(c)
 
@@ -134,29 +188,6 @@ func (p *Plugin) settingsActionsView(c *ui.Context) {
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			p.actionDefaultPicker(c, pal, "set:def-ro", "Default (read-only)", p.setDefaultReadOnly)
 			p.actionDefaultPicker(c, pal, "set:def-rw", "Default (editable)", p.setDefaultEditable)
-		})
-
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			ui.Column(c).Width(0).Grow(1).Gap(fieldGap).Children(func() {
-				settingsLabel(c, pal, "Translate Language A")
-				c.Key("set:lang-a")
-				box := native.TextBox(c, &p.langADraft, native.TextBoxOptions{}).FillWidth().Height(controlHeight).Placeholder("English")
-				box.OnChange(func() {
-					if p.setLangA != nil {
-						_ = p.setLangA.Set(strings.TrimSpace(p.langADraft))
-					}
-				})
-			})
-			ui.Column(c).Width(0).Grow(1).Gap(fieldGap).Children(func() {
-				settingsLabel(c, pal, "Translate Language B")
-				c.Key("set:lang-b")
-				box := native.TextBox(c, &p.langBDraft, native.TextBoxOptions{}).FillWidth().Height(controlHeight).Placeholder("Vietnamese")
-				box.OnChange(func() {
-					if p.setLangB != nil {
-						_ = p.setLangB.Set(strings.TrimSpace(p.langBDraft))
-					}
-				})
-			})
 		})
 
 		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
@@ -306,18 +337,18 @@ func (p *Plugin) renderActionEditorDialog(c *ui.Context, pal native.Palette) {
 
 				ui.Row(c).FillWidth().Gap(12).Children(func() {
 					ui.Column(c).Width(0).Grow(1).Gap(6).Children(func() {
-						settingsLabel(c, pal, "Kind")
-						kindStr := string(d.Kind)
+						settingsLabel(c, pal, "Type")
+						kindLabel := actionKindLabel(d.Kind)
 						c.Key("ed:kind")
-						sel := ui.Select(c, &kindStr, []string{string(proactive.ActionAI), string(proactive.ActionMagicInk), string(proactive.ActionOS), string(proactive.ActionAgent)}).FillWidth().Height(controlHeight)
-						sel.OnChange(func() { d.Kind = proactive.ActionKind(kindStr) })
+						sel := ui.Select(c, &kindLabel, []string{"Text (AI)", "Interactive Widget", "macOS Action", "Smart Agent"}).FillWidth().Height(controlHeight)
+						sel.OnChange(func() { d.Kind = actionKindFromLabel(kindLabel) })
 					})
 					ui.Column(c).Width(0).Grow(1).Gap(6).Children(func() {
-						settingsLabel(c, pal, "Output")
-						modeStr := string(d.OutputMode)
+						settingsLabel(c, pal, "Result")
+						modeLabel := outputModeLabel(d.OutputMode)
 						c.Key("ed:mode")
-						sel := ui.Select(c, &modeStr, []string{string(proactive.OutputShow), string(proactive.OutputReplace), string(proactive.OutputCopy)}).FillWidth().Height(controlHeight)
-						sel.OnChange(func() { d.OutputMode = proactive.OutputMode(modeStr) })
+						sel := ui.Select(c, &modeLabel, []string{"Show result", "Replace text", "Auto-copy"}).FillWidth().Height(controlHeight)
+						sel.OnChange(func() { d.OutputMode = outputModeFromLabel(modeLabel) })
 					})
 				})
 
@@ -536,31 +567,35 @@ func (p *Plugin) settingsProviderView(c *ui.Context) {
 			})
 		})
 
-		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-			settingsLabel(c, pal, "Base URL")
-			c.Key("set:baseurl")
-			box := native.TextBox(c, &p.customBaseDraft, native.TextBoxOptions{}).FillWidth().Height(controlHeight).
-				Placeholder(llm.DefaultBaseURL)
-			box.OnChange(func() {
-				_ = p.setBaseURL.Set(strings.TrimSpace(p.customBaseDraft))
-				if p.customBaseDraft != baseURL {
-					p.hasTestResult = false
-				}
+		if curPreset == "custom" {
+			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+				settingsLabel(c, pal, "Base URL")
+				c.Key("set:baseurl")
+				box := native.TextBox(c, &p.customBaseDraft, native.TextBoxOptions{}).FillWidth().Height(controlHeight).
+					Placeholder(llm.DefaultBaseURL)
+				box.OnChange(func() {
+					_ = p.setBaseURL.Set(strings.TrimSpace(p.customBaseDraft))
+					if p.customBaseDraft != baseURL {
+						p.hasTestResult = false
+					}
+				})
 			})
-		})
 
-		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-			settingsLabel(c, pal, "Model")
-			c.Key("set:model")
-			box := native.TextBox(c, &p.customModel, native.TextBoxOptions{}).FillWidth().Height(controlHeight).
-				Placeholder(llm.DefaultModel)
-			box.OnChange(func() {
-				_ = p.setModel.Set(strings.TrimSpace(p.customModel))
-				if p.customModel != model {
-					p.hasTestResult = false
-				}
+			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+				settingsLabel(c, pal, "Model")
+				c.Key("set:model")
+				box := native.TextBox(c, &p.customModel, native.TextBoxOptions{}).FillWidth().Height(controlHeight).
+					Placeholder(llm.DefaultModel)
+				box.OnChange(func() {
+					_ = p.setModel.Set(strings.TrimSpace(p.customModel))
+					if p.customModel != model {
+						p.hasTestResult = false
+					}
+				})
 			})
-		})
+		} else {
+			ui.Text(c, "Model: "+model).FontSize(12).TextColor(pal.Muted)
+		}
 
 		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(fieldGap).Children(func() {
@@ -606,6 +641,86 @@ func (p *Plugin) settingsGeneralView(c *ui.Context) {
 	pal := native.PaletteFor(c)
 
 	ui.Column(c).FillWidth().Gap(settingsGap).Children(func() {
+		// 1. Languages
+		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+			settingsLabel(c, pal, "Translation Languages")
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				c.Key("set:lang-a")
+				boxA := native.TextBox(c, &p.langADraft, native.TextBoxOptions{}).Width(0).Grow(1).Height(controlHeight).Placeholder("English")
+				boxA.OnChange(func() {
+					if p.setLangA != nil {
+						_ = p.setLangA.Set(strings.TrimSpace(p.langADraft))
+					}
+				})
+				c.Key("set:lang-swap")
+				iconButton(c, pal, "Swap languages", iconSwap(), native.ButtonGhost, func() {
+					p.langADraft, p.langBDraft = p.langBDraft, p.langADraft
+					if p.setLangA != nil {
+						_ = p.setLangA.Set(strings.TrimSpace(p.langADraft))
+					}
+					if p.setLangB != nil {
+						_ = p.setLangB.Set(strings.TrimSpace(p.langBDraft))
+					}
+				})
+				c.Key("set:lang-b")
+				boxB := native.TextBox(c, &p.langBDraft, native.TextBoxOptions{}).Width(0).Grow(1).Height(controlHeight).Placeholder("Vietnamese")
+				boxB.OnChange(func() {
+					if p.setLangB != nil {
+						_ = p.setLangB.Set(strings.TrimSpace(p.langBDraft))
+					}
+				})
+			})
+		})
+
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+
+		// 2. Selection Pill, Permissions & Paused Apps
+		trigOn := p.setTrigger != nil && p.setTrigger.Get()
+		c.Key("set:trig")
+		settingsSwitch(c, pal, &trigOn, "Show pill on text selection (⌘⇧K)", func() {
+			p.setSelectionTrigger(trigOn)
+		})
+
+		if p.bridge.SupportsNative() {
+			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+				settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
+					p.accessibilityTrusted(), "Open System Settings", func() {
+						p.invalidatePermissions()
+						p.bridge.RequestAccessibility()
+					})
+				settingsPermissionRow(c, pal, "perm:ocr", "Screen Recording", "Required for Screen OCR",
+					p.screenCaptureTrusted(), "Open System Settings", func() {
+						p.invalidatePermissions()
+						p.bridge.RequestScreenCapture()
+					})
+			})
+		}
+
+		if ignored := p.ignoredApps(); len(ignored) > 0 {
+			ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+				settingsLabel(c, pal, "Paused Apps")
+				for _, app := range ignored {
+					a := app
+					c.Key("ign:" + a.BundleID)
+					ui.Row(c).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).AlignItems(ui.Center).
+						Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+						ui.Text(c, a.AppName).FontSize(13).FontWeight(500).TextColor(pal.Text)
+						if a.BundleID != a.AppName {
+							ui.Text(c, a.BundleID).FontSize(11.5).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
+						} else {
+							ui.Spacer(c)
+						}
+						iconButton(c, pal, "Resume "+a.AppName, iconClose(), native.ButtonGhost, func() {
+							p.unignoreApp(a.BundleID)
+						})
+					})
+				}
+			})
+		}
+
+		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+
+		// 3. Startup
 		if !p.headless && mygo.App.IsReady() {
 			atLogin := mygo.App.OpenAtLogin()
 			c.Key("set:login")

@@ -56,6 +56,9 @@ func shortSuggestionLabel(s proactive.Suggestion) string {
 func suggestionIcon(s proactive.Suggestion) string {
 	switch s.Kind {
 	case proactive.ActionLocal:
+		if s.ActionID == "local-clean-url" {
+			return "link"
+		}
 		return "zap"
 	case proactive.ActionOS:
 		if s.ActionID == "calendar-event" {
@@ -178,6 +181,59 @@ func (p *Plugin) buildDropdownItems(sugs []proactive.Suggestion, primaryID, aiPi
 		seen[a.ID] = true
 	}
 	return items
+}
+
+const maxPickerItems = 5
+
+// pickerActions returns at most 5 deduplicated actions for the command sheet,
+// placing the 0ms/contextual smart pick first when query is empty, or a custom
+// "Ask: …" row followed by matching actions when query is non-empty.
+func (p *Plugin) pickerActions(sel proactive.SelectionContext, sugs []proactive.Suggestion, query string) []quickAction {
+	primary := p.resolveInstantAction(sel, sugs)
+	rest := p.buildDropdownItems(sugs, primary.ID, p.aiPickID)
+	all := make([]quickAction, 0, 1+len(rest)+len(p.actions))
+	seen := map[string]bool{}
+	addUnique := func(qa quickAction) {
+		if qa.ID == "" || seen[qa.ID] {
+			return
+		}
+		seen[qa.ID] = true
+		all = append(all, qa)
+	}
+	addUnique(primary)
+	for _, it := range rest {
+		addUnique(it)
+	}
+	for _, a := range p.actions {
+		addUnique(actionToQuickAction(a, false))
+	}
+
+	q := strings.TrimSpace(query)
+	if q == "" {
+		if len(all) > maxPickerItems {
+			return all[:maxPickerItems]
+		}
+		return all
+	}
+
+	lq := strings.ToLower(q)
+	out := []quickAction{{
+		ID:    "custom-ask",
+		Label: fmt.Sprintf("Ask: %q", q),
+		Icon:  "sparkles",
+		IsAI:  true,
+	}}
+	for _, it := range all {
+		if len(out) >= maxPickerItems {
+			break
+		}
+		if strings.Contains(strings.ToLower(it.Label), lq) ||
+			(it.Action != nil && (strings.Contains(strings.ToLower(it.Action.Name), lq) || strings.Contains(strings.ToLower(it.Action.Description), lq))) ||
+			(it.Suggestion != nil && strings.Contains(strings.ToLower(it.Suggestion.Subtitle), lq)) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func buildDecisionPrompt(sel proactive.SelectionContext, actions []proactive.Action) []llm.Message {

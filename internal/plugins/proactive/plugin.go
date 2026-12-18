@@ -167,6 +167,8 @@ type Plugin struct {
 	// Canvas Run & Preview state
 	activeTab      workbenchTab
 	viewSource     bool
+	editingSource  bool
+	pickerIdx      int
 	instruction    string
 	undoSource     string
 	runScope       *kernel.Scope
@@ -177,12 +179,14 @@ type Plugin struct {
 	selectedAction string
 	activeTitle    string
 	activeKind     proactive.ActionKind
+	lastRunAction  *proactive.Action
 	inputText      string
 	lastInputHash  string
 	suggestions    []proactive.Suggestion
 	running        bool
 	outputText     string
 	outputErr      string
+	outputNeedsKey bool
 	elapsedMs      int
 	showDiff       bool
 	diffSpans      []detect.DiffSpan
@@ -306,21 +310,17 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		Grow:   true,
 		Render: p.stripView,
 	})
-	kernel.Contribute(c, settings.Sections, "proactive.actions", 5, settings.Section{
-		Title:  "Quick Actions",
-		Render: p.settingsActionsView,
+	kernel.Contribute(c, settings.Sections, "proactive.general", 5, settings.Section{
+		Title:  "General",
+		Render: p.settingsGeneralView,
 	})
-	kernel.Contribute(c, settings.Sections, "proactive.trigger", 10, settings.Section{
-		Title:  "Trigger & Smart Select",
-		Render: p.settingsTriggerView,
-	})
-	kernel.Contribute(c, settings.Sections, "proactive.provider", 15, settings.Section{
+	kernel.Contribute(c, settings.Sections, "proactive.provider", 10, settings.Section{
 		Title:  "AI Provider",
 		Render: p.settingsProviderView,
 	})
-	kernel.Contribute(c, settings.Sections, "proactive.general", 20, settings.Section{
-		Title:  "General",
-		Render: p.settingsGeneralView,
+	kernel.Contribute(c, settings.Sections, "proactive.actions", 15, settings.Section{
+		Title:  "Quick Actions",
+		Render: p.settingsActionsView,
 	})
 
 	p.registerCommands(c)
@@ -388,7 +388,7 @@ func (p *Plugin) registerCommands(c *kernel.Context) {
 	kernel.Contribute(c, kernel.Commands, "proactive.tab.history", 11, kernel.Command{
 		Title: "History",
 		Menu:  "View",
-		Keys:  []string{"cmd+2"},
+		Keys:  []string{"cmd+2", "cmd+h"},
 		Run:   func() { p.showTab(tabHistory) },
 	})
 }
