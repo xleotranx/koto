@@ -45,3 +45,7 @@ Set `KOTO_DATA_DIR` to a temporary folder when experimenting, and `KOTO_CAPTURE=
 ## Landing page
 
 The site is a static page in [`docs/`](docs/index.html), published with GitHub Pages at [xleotranx.github.io/koto](https://xleotranx.github.io/koto/).
+
+## License
+
+[MIT](LICENSE) © 2026 Leo Tran
