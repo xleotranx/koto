@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"koto/internal/agent"
@@ -138,13 +139,32 @@ type Plugin struct {
 	langBDraft      string
 
 	// Catalog & history
-	actions       []proactive.Action
-	history       []store.HistoryEntry
-	histQuery     string
-	histFilter    string // an action ID, or "" for all
-	histActions   []store.HistoryAction
-	histStarred   bool
-	histListState ui.ListState
+	actions               []proactive.Action
+	actionIndex           map[string]int
+	actionsRev            uint64
+	history               []store.HistoryEntry
+	histQuery             string
+	histFilter            string // an action ID, or "" for all
+	histActions           []store.HistoryAction
+	histStarred           bool
+	histListState         ui.ListState
+	historyLoaded         bool
+	historyDirty          bool
+	histFiltersDirty      bool
+	histFiltersActionsRev uint64
+	histFilterLabels      []string
+	histFilterIDs         []string
+
+	// UI caches
+	ignoredLoaded    bool
+	ignoredRaw       string
+	ignoredCache     []ignoredApp
+	suggestionsRev   uint64
+	pickerCache      pickerCacheEntry
+	loginChecked     bool
+	openAtLogin      bool
+	magicInkDir      string
+	magicInkDirReady bool
 
 	// Floating trigger & decision state
 	pillWin        *mygo.Window
@@ -301,7 +321,8 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	if p.selectedAction == "" && len(p.actions) > 0 {
 		p.selectedAction = p.actions[0].ID
 	}
-	p.reloadHistory()
+	p.historyDirty = true
+	p.histFiltersDirty = true
 
 	kernel.Contribute(c, shell.Pages, workbenchPageID, 0, shell.Page{
 		Title:  func() string { return p.workbenchTitle() },
@@ -465,21 +486,53 @@ func (p *Plugin) reloadActions() {
 	list, err := p.db.ListActions()
 	if err == nil {
 		p.actions = list
+		idx := make(map[string]int, len(list))
+		for i, a := range list {
+			idx[a.ID] = i
+		}
+		p.actionIndex = idx
+		p.actionsRev++
+		p.histFiltersDirty = true
+	}
+}
+
+func (p *Plugin) recordActionUsage(id string) {
+	_ = p.db.RecordUsage(id)
+	if i, ok := p.actionIndex[id]; ok && i >= 0 && i < len(p.actions) && p.actions[i].ID == id {
+		p.actions[i].UsageCount++
+		p.actions[i].LastUsedAt = time.Now().Unix()
+		return
+	}
+	for i := range p.actions {
+		if p.actions[i].ID == id {
+			p.actions[i].UsageCount++
+			p.actions[i].LastUsedAt = time.Now().Unix()
+			return
+		}
+	}
+}
+
+func (p *Plugin) reloadHistoryList() {
+	list, err := p.db.SearchHistory(p.histQuery, p.histFilter, p.histStarred, 200)
+	if err == nil {
+		p.history = list
+		p.historyLoaded = true
+		p.historyDirty = false
 	}
 }
 
 func (p *Plugin) reloadHistory() {
 	if actions, err := p.db.HistoryActions(); err == nil {
 		p.histActions = actions
+		p.histFiltersDirty = true
 		if !slices.ContainsFunc(actions, func(a store.HistoryAction) bool { return a.ID == p.histFilter }) {
 			p.histFilter = ""
 		}
 	}
-	list, err := p.db.SearchHistory(p.histQuery, p.histFilter, p.histStarred, 200)
-	if err == nil {
-		p.history = list
-	}
+	p.reloadHistoryList()
 }
+
+var uiHistorySeq atomic.Uint64
 
 // allowedFilePaths returns the local file paths the user's text explicitly references.
 func allowedFilePaths(text string) []string {
@@ -500,6 +553,12 @@ func (p *Plugin) allowedURLs(act proactive.Action, text string) []string {
 }
 
 func (p *Plugin) findAction(id string) (proactive.Action, bool) {
+	if p.actionIndex != nil {
+		if i, ok := p.actionIndex[id]; ok && i >= 0 && i < len(p.actions) && p.actions[i].ID == id {
+			return p.actions[i], true
+		}
+		return proactive.Action{}, false
+	}
 	for _, a := range p.actions {
 		if a.ID == id {
 			return a, true
@@ -538,6 +597,7 @@ func (p *Plugin) refreshWorkbenchSuggestions() {
 		Source: "canvas",
 	}
 	p.suggestions = p.computeSuggestions(sel)
+	p.suggestionsRev++
 }
 
 func (p *Plugin) workbenchTitle() string {
@@ -565,8 +625,12 @@ func (p *Plugin) magicInkPath(name string) (string, error) {
 		dir = os.TempDir()
 	}
 	sub := filepath.Join(dir, "magicink")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		return "", err
+	if !p.magicInkDirReady || p.magicInkDir != sub {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			return "", err
+		}
+		p.magicInkDir = sub
+		p.magicInkDirReady = true
 	}
 	return filepath.Join(sub, name), nil
 }

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -40,7 +39,7 @@ type simpleTool struct {
 func (t *simpleTool) Name() string                              { return t.name }
 func (t *simpleTool) Label() string                             { return t.label }
 func (t *simpleTool) Schema() ai.ToolSchema                     { return t.schema }
-func (t *simpleTool) ExecutionMode() pigagent.ToolExecutionMode { return pigagent.ToolModeSequential }
+func (t *simpleTool) ExecutionMode() pigagent.ToolExecutionMode { return pigagent.ToolModeParallel }
 
 func (t *simpleTool) Execute(ctx context.Context, _ string, params json.RawMessage, _ pigagent.ToolUpdateCallback) (pigagent.AgentToolResult, error) {
 	out, err := t.exec(ctx, params)
@@ -70,10 +69,128 @@ func buildTools(st *toolState, allowedFiles, allowedURLs []string) []pigagent.Ag
 	return tools
 }
 
-var (
-	reScriptStyle = regexp.MustCompile(`(?is)<(script|style|noscript)[^>]*>.*?</(script|style|noscript)>`)
-	reHTMLTags    = regexp.MustCompile(`(?s)<[^>]+>`)
-)
+// stripHTMLText extracts readable text from HTML in a single linear pass,
+// skipping script/style/noscript blocks and collapsing whitespace up to maxLen bytes.
+func stripHTMLText(body []byte, maxLen int) string {
+	var out strings.Builder
+	out.Grow(min(len(body), maxLen))
+	n := len(body)
+	i := 0
+	pendingSpace := false
+	inSkip := ""
+	writeSpace := func() {
+		if out.Len() > 0 && out.Len() < maxLen {
+			pendingSpace = true
+		}
+	}
+	for i < n && out.Len() < maxLen {
+		b := body[i]
+		if inSkip != "" {
+			if b == '<' && i+2+len(inSkip) < n && body[i+1] == '/' && hasTagNameFold(body[i+2:], inSkip) {
+				i += 2 + len(inSkip)
+				for i < n && body[i] != '>' {
+					i++
+				}
+				if i < n {
+					i++
+				}
+				inSkip = ""
+				writeSpace()
+				continue
+			}
+			i++
+			continue
+		}
+		if b == '<' {
+			j := i + 1
+			if j < n {
+				switch {
+				case hasTagNameFold(body[j:], "script"):
+					inSkip = "script"
+					i = j + 6
+					for i < n && body[i] != '>' {
+						i++
+					}
+					if i < n {
+						i++
+					}
+					continue
+				case hasTagNameFold(body[j:], "style"):
+					inSkip = "style"
+					i = j + 5
+					for i < n && body[i] != '>' {
+						i++
+					}
+					if i < n {
+						i++
+					}
+					continue
+				case hasTagNameFold(body[j:], "noscript"):
+					inSkip = "noscript"
+					i = j + 8
+					for i < n && body[i] != '>' {
+						i++
+					}
+					if i < n {
+						i++
+					}
+					continue
+				}
+			}
+			end := -1
+			for k := j; k < n; k++ {
+				if body[k] == '>' {
+					end = k
+					break
+				}
+			}
+			if end >= 0 {
+				i = end + 1
+				writeSpace()
+				continue
+			}
+		}
+		if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f' || b == '\v' {
+			writeSpace()
+			i++
+			continue
+		}
+		if pendingSpace {
+			out.WriteByte(' ')
+			pendingSpace = false
+			if out.Len() >= maxLen {
+				break
+			}
+		}
+		out.WriteByte(b)
+		i++
+	}
+	res := out.String()
+	if i < n && len(res) >= maxLen {
+		return res + "..."
+	}
+	return res
+}
+
+func hasTagNameFold(s []byte, tag string) bool {
+	if len(s) < len(tag) {
+		return false
+	}
+	for k := range len(tag) {
+		c := s[k]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != tag[k] {
+			return false
+		}
+	}
+	if len(s) == len(tag) {
+		return true
+	}
+	next := s[len(tag)]
+	return next == '>' || next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '/'
+}
 
 // newFetchURLTool only fetches allowedURLs: a URL the model composed could
 // carry the user's text to whoever runs the server.
@@ -133,12 +250,7 @@ func newFetchURLTool(st *toolState, allowedURLs []string) pigagent.AgentTool {
 			if err != nil {
 				return "", err
 			}
-			text := reScriptStyle.ReplaceAllString(string(body), " ")
-			text = reHTMLTags.ReplaceAllString(text, " ")
-			text = strings.Join(strings.Fields(text), " ")
-			if len(text) > 12000 {
-				text = text[:12000] + "..."
-			}
+			text := stripHTMLText(body, 12000)
 			return text, nil
 		},
 	}

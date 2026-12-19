@@ -724,12 +724,19 @@ func (p *Plugin) settingsGeneralView(c *ui.Context) {
 
 		// 3. Startup
 		if !p.headless && mygo.App.IsReady() {
-			atLogin := mygo.App.OpenAtLogin()
+			if !p.loginChecked {
+				p.openAtLogin = mygo.App.OpenAtLogin()
+				p.loginChecked = true
+			}
+			atLogin := p.openAtLogin
 			c.Key("set:login")
 			settingsSwitch(c, pal, &atLogin, "Start Koto at login", func() {
 				if err := mygo.App.SetOpenAtLogin(atLogin); err != nil {
 					p.host.Toast(ui.Toast{Title: "Login item failed", Description: err.Error(), Type: native.ToastError})
+					p.openAtLogin = mygo.App.OpenAtLogin()
+					return
 				}
+				p.openAtLogin = atLogin
 			})
 		} else {
 			ui.Text(c, "Startup preferences are available in the desktop app.").FontSize(12.5).TextColor(pal.Muted)

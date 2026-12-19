@@ -65,6 +65,7 @@ const reportScript = `<script>
     if (typeof e.data.kotoState === 'string' && e.data.kotoState.length <= 1 << 20) widget.state = e.data.kotoState;
     else if (typeof e.data.kotoHeight === 'number') widget.height = e.data.kotoHeight;
     else return;
+    if (reports === 0) { document.title = 'report ' + (++reports); return; }
     timer = timer || setTimeout(() => { timer = 0; document.title = 'report ' + (++reports); }, 200);
   });
 })();

@@ -52,7 +52,7 @@ Rules:
 func RenderWidget(presetID, rawOutput string, dark bool, state string) string {
 	clean := ExtractWidget(rawOutput)
 	// Custom recipes may answer in either JSON form, whatever their preset.
-	if presetID != "magic-diagram" {
+	if presetID != "magic-diagram" && strings.HasPrefix(clean, "{") {
 		if doc, ok := renderChecklist(clean, dark, state); ok {
 			return doc
 		}
@@ -191,20 +191,25 @@ func wrapSandboxHTML(fragment string, dark bool, state string) string {
 	if fragment == "" {
 		fragment = `<p class="muted">` + html.EscapeString("No widget output yet.") + `</p>`
 	}
-	widget := `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-` + cspMeta + `
-<style>
-:root {
-  --bg: ` + bg + `;
-  --surface: ` + surface + `;
-  --text: ` + text + `;
-  --muted: ` + muted + `;
-  --border: ` + border + `;
-  --accent: ` + accent + `;
-  --accent-text: ` + accentText + `;
+	var wb strings.Builder
+	wb.Grow(len(fragment) + 2048)
+	wb.WriteString("<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n")
+	wb.WriteString(cspMeta)
+	wb.WriteString("\n<style>\n:root {\n  --bg: ")
+	wb.WriteString(bg)
+	wb.WriteString(";\n  --surface: ")
+	wb.WriteString(surface)
+	wb.WriteString(";\n  --text: ")
+	wb.WriteString(text)
+	wb.WriteString(";\n  --muted: ")
+	wb.WriteString(muted)
+	wb.WriteString(";\n  --border: ")
+	wb.WriteString(border)
+	wb.WriteString(";\n  --accent: ")
+	wb.WriteString(accent)
+	wb.WriteString(";\n  --accent-text: ")
+	wb.WriteString(accentText)
+	wb.WriteString(`;
 }
 * { box-sizing: border-box; }
 body {
@@ -236,27 +241,25 @@ th { cursor: pointer; font-weight: 600; user-select: none; background: var(--bg)
 tr:last-child td { border-bottom: none; }
 svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
 </style>
-` + storageScript(state) + `
-</head>
-<body>
-` + fragment + `
-</body>
-</html>`
-	return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-` + cspMeta + `
-<style>
-html, body { margin: 0; height: 100%; overflow: hidden; background: ` + bg + `; }
-iframe { display: block; width: 100%; height: 100%; border: 0; }
-</style>
-</head>
-<body>
-<iframe sandbox="allow-scripts" allow="clipboard-write" srcdoc="` + html.EscapeString(widget) + `"></iframe>
-` + reportScript + `
-</body>
-</html>`
+`)
+	wb.WriteString(storageScript(state))
+	wb.WriteString("\n</head>\n<body>\n")
+	wb.WriteString(fragment)
+	wb.WriteString("\n</body>\n</html>")
+	escaped := html.EscapeString(wb.String())
+
+	var out strings.Builder
+	out.Grow(len(escaped) + 512)
+	out.WriteString("<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n")
+	out.WriteString(cspMeta)
+	out.WriteString("\n<style>\nhtml, body { margin: 0; height: 100%; overflow: hidden; background: ")
+	out.WriteString(bg)
+	out.WriteString("; }\niframe { display: block; width: 100%; height: 100%; border: 0; }\n</style>\n</head>\n<body>\n<iframe sandbox=\"allow-scripts\" allow=\"clipboard-write\" srcdoc=\"")
+	out.WriteString(escaped)
+	out.WriteString("\"></iframe>\n")
+	out.WriteString(reportScript)
+	out.WriteString("\n</body>\n</html>")
+	return out.String()
 }
 
 // StripCodeFence returns s without the Markdown code fence around it, if any.

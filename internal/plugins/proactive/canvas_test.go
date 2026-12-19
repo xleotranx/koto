@@ -139,3 +139,22 @@ func TestGhostEditAutoDiffAndMissingKeyRecovery(t *testing.T) {
 		t.Fatal("expected Ghost Edit rewrite to enable showDiff automatically")
 	}
 }
+
+func TestPreviewLine(t *testing.T) {
+	if got := previewLine("  hello   \n\t world   foo  ", 11); got != "hello world…" {
+		t.Fatalf("previewLine = %q, want %q", got, "hello world…")
+	}
+	if got := previewLine("  hello   world  ", 20); got != "hello world" {
+		t.Fatalf("previewLine = %q, want %q", got, "hello world")
+	}
+	if got := previewLine("   \n\t  ", 10); got != "" {
+		t.Fatalf("previewLine whitespace = %q, want empty", got)
+	}
+}
+
+func BenchmarkPreviewLine2MB(b *testing.B) {
+	text := strings.Repeat("plain prose words here. ", 90000)
+	for b.Loop() {
+		previewLine(text, 52)
+	}
+}

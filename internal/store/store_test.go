@@ -212,3 +212,84 @@ func TestReorderActions(t *testing.T) {
 		t.Fatalf("ListActions order = [%s, %s, %s], want [c, a, b]", list[0].ID, list[1].ID, list[2].ID)
 	}
 }
+
+func BenchmarkSeedPresets(b *testing.B) {
+	presets := []proactive.Action{
+		{ID: "translate", PresetID: "translate", Name: "Translate"},
+		{ID: "rewrite", PresetID: "rewrite", Name: "Improve"},
+		{ID: "make-concise", PresetID: "make-concise", Name: "Shorten"},
+		{ID: "extract-tasks", PresetID: "extract-tasks", Name: "Summarize"},
+		{ID: "magic-checklist", PresetID: "magic-checklist", Name: "Make Checklist"},
+		{ID: "calendar-event", PresetID: "calendar-event", Name: "Add to Calendar"},
+		{ID: "proactive-agent", PresetID: "proactive-agent", Name: "Auto (AI)"},
+		{ID: "magic-table", PresetID: "magic-table", Name: "Make Table"},
+		{ID: "magic-diagram", PresetID: "magic-diagram", Name: "Diagram"},
+		{ID: "magic-widget", PresetID: "magic-widget", Name: "Build Widget"},
+		{ID: "reply-draft", PresetID: "reply-draft", Name: "Draft Reply"},
+		{ID: "polish-prompt", PresetID: "polish-prompt", Name: "Polish Prompt"},
+		{ID: "fix-grammar", PresetID: "fix-grammar", Name: "Fix Grammar"},
+	}
+	s, err := Open(filepath.Join(b.TempDir(), "koto.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.SeedPresets(presets); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		if err := s.SeedPresets(presets); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkAddHistory(b *testing.B) {
+	s, err := Open(filepath.Join(b.TempDir(), "koto.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for b.Loop() {
+		if err := s.AddHistory(HistoryEntry{
+			ActionID:   "rewrite",
+			ActionName: "Improve",
+			Kind:       proactive.ActionAI,
+			SourceApp:  "VS Code",
+			InputText:  "make this sentence much clearer and tighter please",
+			OutputText: "Please make this sentence clearer and tighter.",
+			Model:      "deepseek-v4.1-flash",
+			ElapsedMs:  120,
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkSearchHistory(b *testing.B) {
+	s, err := Open(filepath.Join(b.TempDir(), "koto.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := range 500 {
+		if err := s.AddHistory(HistoryEntry{
+			ActionID:   "rewrite",
+			ActionName: "Improve",
+			Kind:       proactive.ActionAI,
+			SourceApp:  "VS Code",
+			InputText:  "quarterly roadmap review meeting notes",
+			OutputText: "Quarterly roadmap review notes updated.",
+			CreatedAt:  int64(i + 1),
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := s.SearchHistory("roadmap", "rewrite", false, 200); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

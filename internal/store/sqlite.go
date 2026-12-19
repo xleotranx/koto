@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 2
+const currentSchemaVersion = 3
 
 // HistoryEntry records one completed proactive action run.
 type HistoryEntry struct {
@@ -42,7 +42,7 @@ func Open(path string) (*Store, error) {
 		path = ":memory:"
 	}
 	// Each pooled connection needs these, so they go in the DSN.
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)")
 	if err != nil {
 		return nil, fmt.Errorf("store open: %w", err)
 	}
@@ -87,7 +87,31 @@ func (s *Store) init() error {
 			return err
 		}
 	}
+	if version < 3 {
+		if err := s.migrateV3(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (s *Store) migrateV3() error {
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_history_action_created ON history(action_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_history_starred_created ON history(starred, created_at DESC)`,
+		`PRAGMA user_version = 3`,
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate v3: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) migrateV1() error {
@@ -159,8 +183,33 @@ func (s *Store) migrateV1() error {
 
 // SeedPresets inserts any preset IDs not yet present without overwriting existing rows.
 func (s *Store) SeedPresets(presets []proactive.Action) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing := make(map[string]struct{}, len(presets))
+	rows, err := tx.Query(`SELECT id FROM actions`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
 	var maxOrder sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(sort_order) FROM actions`).Scan(&maxOrder); err != nil {
+	if err := tx.QueryRow(`SELECT MAX(sort_order) FROM actions`).Scan(&maxOrder); err != nil {
 		return err
 	}
 	nextOrder := int(maxOrder.Int64) + 1
@@ -168,21 +217,60 @@ func (s *Store) SeedPresets(presets []proactive.Action) error {
 		nextOrder = 0
 	}
 
+	var stmt *sql.Stmt
 	for _, a := range presets {
-		var exists int
-		err := s.db.QueryRow(`SELECT 1 FROM actions WHERE id = ?`, a.ID).Scan(&exists)
-		if err == nil {
+		if _, ok := existing[a.ID]; ok {
 			continue
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
+		if stmt == nil {
+			stmt, err = tx.Prepare(`
+				INSERT INTO actions (
+					id, preset_id, sort_order, name, description, category, icon, kind, prompt,
+					output_mode, pinned,
+					model_override, usage_count, last_used_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(id) DO UPDATE SET
+					preset_id = excluded.preset_id,
+					name = excluded.name,
+					description = excluded.description,
+					category = excluded.category,
+					icon = excluded.icon,
+					kind = excluded.kind,
+					prompt = excluded.prompt,
+					output_mode = excluded.output_mode,
+					pinned = excluded.pinned,
+					model_override = excluded.model_override`)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = stmt.Close() }()
 		}
-		if err := s.upsertAction(a, nextOrder); err != nil {
+		kind := a.Kind
+		if kind == "" {
+			kind = proactive.ActionAI
+		}
+		mode := a.OutputMode
+		if mode == "" {
+			mode = proactive.OutputShow
+		}
+		cat := a.Category
+		if cat == "" {
+			cat = "Custom"
+		}
+		icon := a.Icon
+		if icon == "" {
+			icon = "sparkles"
+		}
+		if _, err := stmt.Exec(
+			a.ID, a.PresetID, nextOrder, a.Name, a.Description, cat, icon, string(kind), a.Prompt,
+			string(mode), boolInt(a.Pinned),
+			a.ModelOverride, a.UsageCount, a.LastUsedAt,
+		); err != nil {
 			return err
 		}
 		nextOrder++
 	}
-	return nil
+	return tx.Commit()
 }
 
 // ListActions returns all saved actions ordered by sort_order, then name.
@@ -335,10 +423,14 @@ func (s *Store) AddHistory(e HistoryEntry) error {
 	if err != nil {
 		return err
 	}
-	_, _ = s.db.Exec(`
-		DELETE FROM history WHERE starred = 0 AND id NOT IN (
-			SELECT id FROM history ORDER BY created_at DESC LIMIT 1000
-		)`)
+	// Fast indexed check: only run the prune DELETE when there are > 1000 rows.
+	var cutoff int64
+	if err := s.db.QueryRow(`SELECT created_at FROM history ORDER BY created_at DESC LIMIT 1 OFFSET 1000`).Scan(&cutoff); err == nil {
+		_, _ = s.db.Exec(`
+			DELETE FROM history WHERE starred = 0 AND id NOT IN (
+				SELECT id FROM history ORDER BY created_at DESC LIMIT 1000
+			)`)
+	}
 	return nil
 }
 
@@ -435,12 +527,8 @@ func (s *Store) HistoryActions() ([]HistoryAction, error) {
 
 // ToggleStar toggles the starred flag for a history entry.
 func (s *Store) ToggleStar(id string) (bool, error) {
-	_, err := s.db.Exec(`UPDATE history SET starred = 1 - starred WHERE id = ?`, id)
-	if err != nil {
-		return false, err
-	}
 	var starred int
-	if err := s.db.QueryRow(`SELECT starred FROM history WHERE id = ?`, id).Scan(&starred); err != nil {
+	if err := s.db.QueryRow(`UPDATE history SET starred = 1 - starred WHERE id = ? RETURNING starred`, id).Scan(&starred); err != nil {
 		return false, err
 	}
 	return starred != 0, nil

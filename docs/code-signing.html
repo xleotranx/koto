@@ -29,7 +29,7 @@
       <h2>Signing provider</h2>
       <p class="policy-callout">Free code signing provided by <a href="https://signpath.io" rel="noopener">SignPath.io</a>, certificate by <a href="https://signpath.org" rel="noopener">SignPath Foundation</a>.</p>
       <p>Koto release builds are signed through SignPath.io from the project’s <a href="https://github.com/xleotranx/koto" rel="noopener">GitHub repository</a>. The signing certificate is issued to SignPath Foundation and its private key is held in SignPath’s HSM; project maintainers never hold the key.</p>
-      <p>Version 0.1.0 is an earlier unsigned build, and its release notes and download page say so. Signed releases begin once SignPath Foundation onboarding is complete.</p>
+      <p>Versions through 0.1.1 are earlier unsigned builds, and their release notes and download page say so. Signed releases begin once SignPath Foundation onboarding is complete.</p>
     </section>
 
     <section>
@@ -46,7 +46,7 @@
         <li>Built by GitHub Actions on GitHub-hosted Windows runners from <a href="https://github.com/xleotranx/koto" rel="noopener">github.com/xleotranx/koto</a>.</li>
         <li>The signing workflow is <code>.github/workflows/release.yml</code>.</li>
         <li>Every signing request requires manual approval by a project approver before the certificate is used.</li>
-        <li>On Windows, verify a signed installer with <code>Get-AuthenticodeSignature .\koto-setup-0.1.0-amd64.exe</code>. Once signed releases begin, the signer should be SignPath Foundation.</li>
+        <li>On Windows, verify a signed installer with <code>Get-AuthenticodeSignature .\koto-setup-0.1.1-amd64.exe</code>. Once signed releases begin, the signer should be SignPath Foundation.</li>
       </ul>
     </section>
 
@@ -79,7 +79,7 @@
       <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 26Q0 9 10 5Q13 19 2 26M6 27Q13 5 27 3Q26 19 6 27M11 28Q20 19 31 19Q27 30 11 28"/></svg>
       <span>Koto</span>
     </a>
-    <p class="footer-note">v0.1.0 · © 2026 Leo Tran</p>
+    <p class="footer-note">v0.1.1 · © 2026 Leo Tran</p>
     <nav aria-label="Footer">
       <a href="privacy.html">Privacy policy</a>
       <a href="https://github.com/xleotranx/koto" rel="noopener">GitHub</a>

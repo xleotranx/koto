@@ -53,6 +53,47 @@ type Outcome struct {
 // Runner executes multi-step proactive agent loops powered by PiG.
 type Runner struct {
 	HTTPClient *http.Client
+
+	mu        sync.Mutex
+	providers map[providerKey]ai.Provider
+}
+
+type providerKey struct {
+	baseURL    string
+	apiKey     string
+	modelID    string
+	providerID string
+}
+
+const maxCachedProviders = 16
+
+func (r *Runner) providerFor(baseURL, apiKey, modelID, providerID string) ai.Provider {
+	key := providerKey{
+		baseURL:    baseURL,
+		apiKey:     apiKey,
+		modelID:    modelID,
+		providerID: providerID,
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.providers == nil {
+		r.providers = make(map[providerKey]ai.Provider)
+	}
+	if p, ok := r.providers[key]; ok {
+		return p
+	}
+	if len(r.providers) >= maxCachedProviders {
+		clear(r.providers)
+	}
+	p := ai.NewOpenAIProvider(ai.OpenAIConfig{
+		APIKey:       apiKey,
+		Model:        modelID,
+		BaseURL:      baseURL,
+		ProviderID:   providerID,
+		ExtraHeaders: map[string]string{"x-opencode-session": llm.SessionID()},
+	})
+	r.providers[key] = p
+	return p
 }
 
 // NewRunner returns a Runner whose tools reach public addresses only.
@@ -77,13 +118,8 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		providerID = defaultProviderID
 	}
 
-	provider := ai.NewOpenAIProvider(ai.OpenAIConfig{
-		APIKey:       strings.TrimSpace(req.APIKey),
-		Model:        modelID,
-		BaseURL:      baseURL,
-		ProviderID:   providerID,
-		ExtraHeaders: map[string]string{"x-opencode-session": llm.SessionID()},
-	})
+	trimmedKey := strings.TrimSpace(req.APIKey)
+	provider := r.providerFor(baseURL, trimmedKey, modelID, providerID)
 	model := &ai.Model{
 		ID:       modelID,
 		Provider: provider,

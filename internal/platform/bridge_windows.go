@@ -25,6 +25,7 @@ var (
 	gdi32   = systemDLL("gdi32.dll")
 	shell32 = systemDLL("shell32.dll")
 	shcore  = systemDLL("shcore.dll")
+	ole32   = systemDLL("ole32.dll")
 )
 
 func systemDirectory() string {
@@ -50,6 +51,9 @@ var (
 	procGlobalLock                  = kernel32.NewProc("GlobalLock")
 	procGlobalUnlock                = kernel32.NewProc("GlobalUnlock")
 	procGlobalSize                  = kernel32.NewProc("GlobalSize")
+	procCreateWaitableTimerExW      = kernel32.NewProc("CreateWaitableTimerExW")
+	procSetWaitableTimer            = kernel32.NewProc("SetWaitableTimer")
+	procWaitForSingleObject         = kernel32.NewProc("WaitForSingleObject")
 
 	procGetForegroundWindow         = user32.NewProc("GetForegroundWindow")
 	procGetWindowThreadProcessId    = user32.NewProc("GetWindowThreadProcessId")
@@ -87,6 +91,7 @@ var (
 	procEnumClipboardFormats        = user32.NewProc("EnumClipboardFormats")
 	procCountClipboardFormats       = user32.NewProc("CountClipboardFormats")
 	procGetClipboardSequenceNumber  = user32.NewProc("GetClipboardSequenceNumber")
+	procIsClipboardFormatAvailable  = user32.NewProc("IsClipboardFormatAvailable")
 
 	procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
@@ -136,7 +141,50 @@ const (
 	swShowNormal  = 1
 
 	maxWin32TextUnits = 1 << 20
+
+	createWaitableTimerHighRes = 0x00000002
+	timerAllAccess             = 0x001F0003
+	infiniteWait               = 0xFFFFFFFF
+	dipCacheTTL                = 2 * time.Second
+	maxExeCacheEntries         = 64
 )
+
+var (
+	dipCacheMu sync.Mutex
+	dipCache   winDIPSpace
+	dipCacheAt time.Time
+
+	exeCacheMu sync.Mutex
+	exeCache   = map[uint32]string{}
+)
+
+// sleepHighRes sleeps with ~1ms precision on Windows 10 1803+ using a
+// high-resolution waitable timer, falling back to time.Sleep if unavailable.
+func sleepHighRes(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if !hasProc(procCreateWaitableTimerExW) || !hasProc(procSetWaitableTimer) || !hasProc(procWaitForSingleObject) {
+		time.Sleep(d)
+		return
+	}
+	h, _, _ := procCreateWaitableTimerExW.Call(0, 0, createWaitableTimerHighRes, timerAllAccess)
+	if h == 0 {
+		time.Sleep(d)
+		return
+	}
+	defer procCloseHandle.Call(h)
+	// Relative due time in negative 100-nanosecond intervals.
+	due := -d.Nanoseconds() / 100
+	if due == 0 {
+		due = -1
+	}
+	if r, _, _ := procSetWaitableTimer.Call(h, uintptr(unsafe.Pointer(&due)), 0, 0, 0, 0); r == 0 {
+		time.Sleep(d)
+		return
+	}
+	procWaitForSingleObject.Call(h, infiniteWait)
+}
 
 type w32Point struct{ X, Y int32 }
 type w32Rect struct{ Left, Top, Right, Bottom int32 }
@@ -269,26 +317,37 @@ func ownPID() uint32 {
 	return uint32(pid)
 }
 
-func windowProcessExe(hwnd uintptr) (pid uint32, exePath string) {
-	if hwnd == 0 {
-		return 0, ""
-	}
-	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+func windowProcessExeByPID(pid uint32) string {
 	if pid == 0 {
-		return 0, ""
+		return ""
 	}
+	exeCacheMu.Lock()
+	if cached, ok := exeCache[pid]; ok {
+		exeCacheMu.Unlock()
+		return cached
+	}
+	exeCacheMu.Unlock()
+
 	hProc, _, _ := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(pid))
 	if hProc == 0 {
-		return pid, ""
+		return ""
 	}
 	defer procCloseHandle.Call(hProc)
 	var buf [1024]uint16
 	sz := uint32(len(buf))
 	r, _, _ := procQueryFullProcessImageNameW.Call(hProc, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&sz)))
 	if r == 0 || sz == 0 {
-		return pid, ""
+		return ""
 	}
-	return pid, syscall.UTF16ToString(buf[:sz])
+	exePath := syscall.UTF16ToString(buf[:sz])
+
+	exeCacheMu.Lock()
+	if len(exeCache) >= maxExeCacheEntries {
+		clear(exeCache)
+	}
+	exeCache[pid] = exePath
+	exeCacheMu.Unlock()
+	return exePath
 }
 
 func windowTitleText(hwnd uintptr) string {
@@ -447,36 +506,37 @@ func isEditableWin32Control(hwnd uintptr) bool {
 	return windowLong(hwnd, gwlStyle)&esReadOnly == 0
 }
 
-func readWin32Selection(hwnd uintptr) (full []uint16, selStart, selEnd uint32, selected string, ok bool) {
+func readWin32Selection(hwnd uintptr) (full []uint16, selStart, selEnd uint32, selected string, editable, ok bool) {
 	if hwnd == 0 || !isWin32EditClass(controlClassName(hwnd)) || isPasswordControl(hwnd) {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
 	var start, end uint32
 	if _, sent := sendMsgTimeout(hwnd, emGetSel, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&end))); !sent {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
 	if end <= start {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
 	n, sent := sendMsgTimeout(hwnd, wmGetTextLength, 0, 0)
 	if !sent || n == 0 || n > maxWin32TextUnits {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
 	buf := make([]uint16, int(n)+1)
 	got, sent := sendMsgTimeout(hwnd, wmGetText, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
 	if !sent || got == 0 {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
 	units := buf[:int(got)]
 	if int(end) > len(units) {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
 	raw := string(utf16.Decode(units[start:end]))
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, 0, 0, "", false
+		return nil, 0, 0, "", false, false
 	}
-	return units, start, end, trimmed, true
+	editable = windowLong(hwnd, gwlStyle)&esReadOnly == 0
+	return units, start, end, trimmed, editable, true
 }
 
 func computeTrimBounds(original string) (trimmed string, innerStartUTF16, innerEndUTF16 int, ok bool) {
@@ -506,8 +566,8 @@ func replaceUTF16Inner(original string, innerStart, innerEnd int, replacement st
 	return string(utf16.Decode(out)), true
 }
 
-func (b *windowsBridge) rememberTarget(hwnd uintptr, units []uint16, start, end uint32, source string) uint64 {
-	if !isEditableWin32Control(hwnd) || int(end) > len(units) || end <= start {
+func (b *windowsBridge) rememberTarget(hwnd uintptr, units []uint16, start, end uint32, source string, editable bool) uint64 {
+	if !editable || int(end) > len(units) || end <= start {
 		return 0
 	}
 	original := string(utf16.Decode(units[start:end]))
@@ -536,11 +596,11 @@ func (b *windowsBridge) tryFocusedEditSelection(fgThread uint32, fgHwnd uintptr)
 	if r != 0 && gui.HwndFocus != 0 {
 		focusHwnd = gui.HwndFocus
 	}
-	units, start, end, trimmed, ok := readWin32Selection(focusHwnd)
+	units, start, end, trimmed, editable, ok := readWin32Selection(focusHwnd)
 	if !ok {
 		return "", 0
 	}
-	return trimmed, b.rememberTarget(focusHwnd, units, start, end, trimmed)
+	return trimmed, b.rememberTarget(focusHwnd, units, start, end, trimmed, editable)
 }
 
 func (b *windowsBridge) captureSelectionInternal(allowClipboardFallback, skipIgnored bool) CapturedSelection {
@@ -548,11 +608,12 @@ func (b *windowsBridge) captureSelectionInternal(allowClipboardFallback, skipIgn
 	if fg == 0 {
 		return CapturedSelection{}
 	}
-	tid, _, _ := procGetWindowThreadProcessId.Call(fg, 0)
-	pid, exePath := windowProcessExe(fg)
+	var pid uint32
+	tid, _, _ := procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&pid)))
 	if pid == 0 || pid == ownPID() {
 		return CapturedSelection{}
 	}
+	exePath := windowProcessExeByPID(pid)
 	bundleID, appName := friendlyAppName(exePath, windowTitleText(fg))
 	if isSensitiveApp(bundleID) || (skipIgnored && b.isIgnoredApp(bundleID)) {
 		return CapturedSelection{}
@@ -776,6 +837,14 @@ func enumMonitorCallback(hMon, _, _, _ uintptr) uintptr {
 }
 
 func currentDIPSpace() winDIPSpace {
+	dipCacheMu.Lock()
+	if !dipCacheAt.IsZero() && time.Since(dipCacheAt) < dipCacheTTL && len(dipCache.displays) > 0 {
+		cached := dipCache
+		dipCacheMu.Unlock()
+		return cached
+	}
+	dipCacheMu.Unlock()
+
 	enumMonOnce.Do(func() {
 		enumMonCB = syscall.NewCallback(enumMonitorCallback)
 	})
@@ -785,7 +854,13 @@ func currentDIPSpace() winDIPSpace {
 	procEnumDisplayMonitors.Call(0, 0, enumMonCB, 0)
 	enumMonOut = nil
 	enumMonMu.Unlock()
-	return newWinDIPSpace(displays, 96)
+	space := newWinDIPSpace(displays, 96)
+
+	dipCacheMu.Lock()
+	dipCache = space
+	dipCacheAt = time.Now()
+	dipCacheMu.Unlock()
+	return space
 }
 
 func isOwnWindowAt(pt w32Point) bool {
@@ -919,6 +994,7 @@ func (b *windowsBridge) StartMouseMonitor(onSelect func(Point, bool, CapturedSel
 }
 
 func (b *windowsBridge) StopMouseMonitor() {
+	stopOCRWorker()
 	b.monitorMu.Lock()
 	running := b.monitorRunning
 	tid := b.monitorTid
@@ -1032,11 +1108,19 @@ func (b *windowsBridge) runMouseEventWorker(events <-chan mouseEvent, captureReq
 func (b *windowsBridge) runCaptureWorker(jobs <-chan captureJob, done chan<- struct{}) {
 	defer close(done)
 	for job := range jobs {
-		time.Sleep(45 * time.Millisecond)
+		// Fast path for native Win32 edit controls: try after 12ms before waiting the full 45ms.
+		sleepHighRes(12 * time.Millisecond)
 		if b.selGen.Load() != job.gen {
 			continue
 		}
-		sel := b.captureSelectionInternal(true, true)
+		sel := b.captureSelectionInternal(false, true)
+		if strings.TrimSpace(sel.Text) == "" {
+			sleepHighRes(33 * time.Millisecond)
+			if b.selGen.Load() != job.gen {
+				continue
+			}
+			sel = b.captureSelectionInternal(true, true)
+		}
 		if strings.TrimSpace(sel.Text) != "" && b.selGen.Load() == job.gen {
 			dipPt := currentDIPSpace().pointToDIP(int(job.pt.X), int(job.pt.Y))
 			b.emitMouseSelect(dipPt, job.upward, sel)

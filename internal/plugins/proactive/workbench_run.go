@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -223,8 +224,7 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 			p.renderWorkbenchMagicInk(act.PresetID, p.outputText, "")
 		}
 		p.autoCopyWorkbench(act)
-		_ = p.db.RecordUsage(act.ID)
-		p.reloadActions()
+		p.recordActionUsage(act.ID)
 		p.recordHistory(act, appName, text, p.outputText, model, res.ElapsedMs)
 	})
 }
@@ -282,8 +282,7 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 			p.renderWorkbenchMagicInk(out.MagicInkKind, out.MagicInkRaw, "")
 		}
 		p.autoCopyWorkbench(act)
-		_ = p.db.RecordUsage(act.ID)
-		p.reloadActions()
+		p.recordActionUsage(act.ID)
 		p.recordAgentHistory(act, appName, text, model, out)
 	})
 }
@@ -452,7 +451,9 @@ func (p *Plugin) renderWorkbenchMagicInk(presetID, raw, state string) {
 }
 
 func (p *Plugin) recordHistory(act proactive.Action, appName, input, output, model string, ms int) {
-	_ = p.db.AddHistory(store.HistoryEntry{
+	entry := store.HistoryEntry{
+		ID:         fmt.Sprintf("h-%d-%d", time.Now().UnixNano(), uiHistorySeq.Add(1)),
+		CreatedAt:  time.Now().UnixMilli(),
 		ActionID:   act.ID,
 		ActionName: act.Name,
 		Kind:       act.Kind,
@@ -461,8 +462,33 @@ func (p *Plugin) recordHistory(act proactive.Action, appName, input, output, mod
 		OutputText: output,
 		Model:      model,
 		ElapsedMs:  ms,
-	})
-	p.reloadHistory()
+	}
+	_ = p.db.AddHistory(entry)
+
+	// Update in-memory history incrementally instead of re-querying SQLite on every action.
+	if p.histQuery == "" && !p.histStarred && (p.histFilter == "" || p.histFilter == entry.ActionID) {
+		if len(p.history) >= 200 {
+			p.history = append([]store.HistoryEntry{entry}, p.history[:199]...)
+		} else {
+			p.history = append([]store.HistoryEntry{entry}, p.history...)
+		}
+	} else {
+		p.historyDirty = true
+	}
+	if entry.ActionID != "" {
+		found := false
+		for i := range p.histActions {
+			if p.histActions[i].ID == entry.ActionID {
+				p.histActions[i].Name = entry.ActionName
+				found = true
+				break
+			}
+		}
+		if !found {
+			p.histActions = append(p.histActions, store.HistoryAction{ID: entry.ActionID, Name: entry.ActionName})
+			p.histFiltersDirty = true
+		}
+	}
 }
 
 // recordAgentHistory records what the agent made: a widget, with the reply when

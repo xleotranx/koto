@@ -3,6 +3,8 @@ package detect
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -134,6 +136,118 @@ func BenchmarkSuggest(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
 				Suggest(proactive.SelectionContext{Text: text})
+			}
+		})
+	}
+}
+
+func TestValidJSONStringMatchesStdlib(t *testing.T) {
+	cases := []string{
+		"", " ", "{}", "[]", `{"a":1}`, `{"a":1,"b":[true,false,null,-0,1.25e+3,1e-4,"hi\n\t\"\\\/\u0041"]}`,
+		`{"a":1,}`, `[1,2,]`, `{"a":01}`, `{"a":1.}`, `{"a":.1}`, `{"a":1e}`, `{"a":1e+}`,
+		`{"a":"bad\xescape"}`, `{"a":"bad` + "\n" + `"}`, `{"a":"\u123"}`, `{"a":"\u123g"}`,
+		`{"a":1} trailing`, `{a:1}`, `[tru]`, `[fals]`, `[nul]`, `{"a":-}`, `{"a":+1}`,
+		`  { "k" : [ 1 , 2 , { "x" : "y" } ] }  `, `{"nested":{"a":{"b":{"c":[]}}}}`,
+		strings.Repeat("[", 100) + "1" + strings.Repeat("]", 100),
+		strings.Repeat("[", 10001) + "1" + strings.Repeat("]", 10001),
+	}
+	for _, s := range cases {
+		got := validJSONString(s)
+		want := json.Valid([]byte(s))
+		if got != want {
+			t.Errorf("validJSONString(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestLooksCodeLikeMatchesRegex(t *testing.T) {
+	reCodeLike := regexp.MustCompile(`(\bfunc\b|\bconst\b|\bimport\b|\breturn\b|\bSELECT\b|\bERROR\b|\bException\b|=>|\{\s*\n)`)
+	cases := []string{
+		"", "plain prose here", "function foo() {}", "constant value", "important note",
+		"returned earlier", "selection", "ERRORS everywhere", "Exceptions happen",
+		"func main() {}", "const x = 1", "import fmt", "return nil",
+		"SELECT * FROM users", "ERROR: failed", "NullPointerException", "Exception thrown",
+		"x => x + 1", "{\n  \"a\": 1\n}", "{   \t\r\n  x }", "{ inline }", "a_func_b", "func1",
+		"myfunc", "const_", "1import", "return2", "SELECT_ALL", "ERROR1", "xException",
+		"{\f\n}",
+	}
+	for _, s := range cases {
+		got := looksCodeLike(s)
+		want := reCodeLike.MatchString(s)
+		if got != want {
+			t.Errorf("looksCodeLike(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestWordDiffReconstruction(t *testing.T) {
+	cases := []struct{ name, a, b string }{
+		{"empty", "", ""},
+		{"same", "hello world", "hello world"},
+		{"insert_all", "", "new text here"},
+		{"delete_all", "old text here", ""},
+		{"small_edit", "The quick brown fox jumps over the lazy dog.", "The fast brown fox leaps over the sleepy dog."},
+		{"utf8_emoji", "Hello 😀 world foo bar", "Hello 🚀 world baz bar"},
+		{"prefix_suffix", "one two three four five", "one two THREE four five"},
+		{"complete_replace", "alpha beta gamma", "one two three four"},
+		{"whitespace", "a  b\nc", "a b\n\nc"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spans := WordDiff(tc.a, tc.b)
+			var gotA, gotB strings.Builder
+			for i, sp := range spans {
+				if i > 0 && spans[i-1].Kind == sp.Kind {
+					t.Fatalf("adjacent spans have same kind %v: %+v", sp.Kind, spans)
+				}
+				if sp.Kind == DiffEqual || sp.Kind == DiffDel {
+					gotA.WriteString(sp.Text)
+				}
+				if sp.Kind == DiffEqual || sp.Kind == DiffAdd {
+					gotB.WriteString(sp.Text)
+				}
+			}
+			if gotA.String() != tc.a {
+				t.Errorf("reconstructed before = %q, want %q", gotA.String(), tc.a)
+			}
+			if gotB.String() != tc.b {
+				t.Errorf("reconstructed after = %q, want %q", gotB.String(), tc.b)
+			}
+		})
+	}
+	// Huge edit distance falls back safely while preserving reconstruction.
+	hugeA := strings.Repeat("oldword ", 600)
+	hugeB := strings.Repeat("newword ", 600)
+	spans := WordDiff(hugeA, hugeB)
+	var ga, gb strings.Builder
+	for _, sp := range spans {
+		if sp.Kind != DiffAdd {
+			ga.WriteString(sp.Text)
+		}
+		if sp.Kind != DiffDel {
+			gb.WriteString(sp.Text)
+		}
+	}
+	if ga.String() != hugeA || gb.String() != hugeB {
+		t.Fatal("huge fallback failed reconstruction")
+	}
+}
+
+func BenchmarkWordDiff(b *testing.B) {
+	smallA := "The quick brown fox jumps over the lazy dog."
+	smallB := "The fast brown fox leaps over the sleepy dog."
+	medA := strings.Repeat("We basically wanted to let everyone know about the Koto beta release. ", 25)
+	medB := strings.Replace(medA, "basically wanted to let everyone know", "are pleased to announce", 1)
+	largeA := strings.Repeat("Paragraph sentence with several ordinary words for diffing. ", 250)
+	largeB := strings.Replace(largeA, "ordinary words", "refined phrasing", 2)
+	for _, tc := range []struct{ name, a, b string }{
+		{"small", smallA, smallB},
+		{"med300w", medA, medB},
+		{"large2000w", largeA, largeB},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			for b.Loop() {
+				WordDiff(tc.a, tc.b)
 			}
 		})
 	}

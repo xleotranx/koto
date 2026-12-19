@@ -209,7 +209,7 @@ func (p *Plugin) hasOutcome() bool {
 
 func (p *Plugin) showTab(tab workbenchTab) {
 	p.activeTab = tab
-	if tab == tabHistory {
+	if tab == tabHistory && (p.historyDirty || !p.historyLoaded) {
 		p.reloadHistory()
 	}
 	p.host.ShowPage(workbenchPageID)

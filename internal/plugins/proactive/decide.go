@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"koto/internal/contract/proactive"
 	"koto/internal/llm"
@@ -185,10 +186,58 @@ func (p *Plugin) buildDropdownItems(sugs []proactive.Suggestion, primaryID, aiPi
 
 const maxPickerItems = 5
 
+type pickerCacheEntry struct {
+	valid          bool
+	text           string
+	query          string
+	writable       bool
+	aiPickID       string
+	actionsRev     uint64
+	suggestionsRev uint64
+	defRO          string
+	defRW          string
+	items          []quickAction
+}
+
 // pickerActions returns at most 5 deduplicated actions for the command sheet,
 // placing the 0ms/contextual smart pick first when query is empty, or a custom
 // "Ask: …" row followed by matching actions when query is non-empty.
 func (p *Plugin) pickerActions(sel proactive.SelectionContext, sugs []proactive.Suggestion, query string) []quickAction {
+	var defRO, defRW string
+	if p.setDefaultReadOnly != nil {
+		defRO = p.setDefaultReadOnly.Get()
+	}
+	if p.setDefaultEditable != nil {
+		defRW = p.setDefaultEditable.Get()
+	}
+	if p.pickerCache.valid &&
+		p.pickerCache.text == sel.Text &&
+		p.pickerCache.query == query &&
+		p.pickerCache.writable == sel.Writable &&
+		p.pickerCache.aiPickID == p.aiPickID &&
+		p.pickerCache.actionsRev == p.actionsRev &&
+		p.pickerCache.suggestionsRev == p.suggestionsRev &&
+		p.pickerCache.defRO == defRO &&
+		p.pickerCache.defRW == defRW {
+		return p.pickerCache.items
+	}
+	items := p.computePickerActions(sel, sugs, query)
+	p.pickerCache = pickerCacheEntry{
+		valid:          true,
+		text:           sel.Text,
+		query:          query,
+		writable:       sel.Writable,
+		aiPickID:       p.aiPickID,
+		actionsRev:     p.actionsRev,
+		suggestionsRev: p.suggestionsRev,
+		defRO:          defRO,
+		defRW:          defRW,
+		items:          items,
+	}
+	return items
+}
+
+func (p *Plugin) computePickerActions(sel proactive.SelectionContext, sugs []proactive.Suggestion, query string) []quickAction {
 	primary := p.resolveInstantAction(sel, sugs)
 	rest := p.buildDropdownItems(sugs, primary.ID, p.aiPickID)
 	all := make([]quickAction, 0, 1+len(rest)+len(p.actions))
@@ -284,6 +333,19 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max]) + "…"
 }
 
+func hasAtLeastRunes(s string, minCount int) bool {
+	count := 0
+	for i := 0; i < len(s); {
+		_, sz := utf8.DecodeRuneInString(s[i:])
+		i += sz
+		count++
+		if count >= minCount {
+			return true
+		}
+	}
+	return false
+}
+
 // scheduleAIDecision runs an opt-in, debounced model classification for the
 // current floating selection. If the user is already hovering the pill or has
 // the dropdown open, the primary button stays locked to prevent misclicks.
@@ -296,7 +358,7 @@ func (p *Plugin) scheduleAIDecision(sel proactive.SelectionContext) {
 	if p.setAISuggest == nil || !p.setAISuggest.Get() {
 		return
 	}
-	if strings.TrimSpace(p.effectiveAPIKey()) == "" || len([]rune(strings.TrimSpace(sel.Text))) < 12 {
+	if strings.TrimSpace(p.effectiveAPIKey()) == "" || !hasAtLeastRunes(strings.TrimSpace(sel.Text), 12) {
 		return
 	}
 	actions := append([]proactive.Action(nil), p.actions...)
@@ -317,10 +379,11 @@ func (p *Plugin) scheduleAIDecision(sel proactive.SelectionContext) {
 		case <-time.After(aiSuggestDebounce):
 		}
 		raw, _, err := client.Stream(ctx, llm.Request{
-			BaseURL:  baseURL,
-			APIKey:   apiKey,
-			Model:    model,
-			Messages: msgs,
+			BaseURL:   baseURL,
+			APIKey:    apiKey,
+			Model:     model,
+			Messages:  msgs,
+			MaxTokens: 32,
 		}, nil)
 		return raw, err
 	}, func(raw string, err error) {

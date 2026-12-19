@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"koto/internal/contract/proactive"
 	"koto/internal/detect"
@@ -316,12 +317,12 @@ func (p *Plugin) historyView(c *ui.Context) {
 				c.Key("hist:search")
 				qBox := native.TextBox(c, &p.histQuery, native.TextBoxOptions{LeadingIcon: iconSearch()}).
 					Width(0).Grow(1).Height(30).Placeholder("Search history…")
-				qBox.OnChange(p.reloadHistory)
+				qBox.OnChange(p.reloadHistoryList)
 
 				c.Key("hist:star")
 				native.Choice(c, "Starred", p.histStarred, func() {
 					p.histStarred = !p.histStarred
-					p.reloadHistory()
+					p.reloadHistoryList()
 				})
 
 				c.Key("hist:clear")
@@ -339,7 +340,7 @@ func (p *Plugin) historyView(c *ui.Context) {
 					fSel := ui.Select(c, &label, labels).Height(28)
 					fSel.OnChange(func() {
 						p.histFilter = ids[max(0, slices.Index(labels, label))]
-						p.reloadHistory()
+						p.reloadHistoryList()
 					})
 					ui.Spacer(c)
 				})
@@ -383,7 +384,7 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 			}
 			star := iconButton(c, pal, starLbl, starIcon, native.ButtonGhost, func() {
 				_, _ = p.db.ToggleStar(e.ID)
-				p.reloadHistory()
+				p.reloadHistoryList()
 			})
 			if e.Starred {
 				star.TextColor(pal.Orange)
@@ -426,6 +427,9 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 // historyFilters returns the labels of the history filter and the action ID
 // behind each, starting with "All". An action goes by its name of today.
 func (p *Plugin) historyFilters() (labels, ids []string) {
+	if !p.histFiltersDirty && p.histFiltersActionsRev == p.actionsRev && len(p.histFilterLabels) > 0 {
+		return p.histFilterLabels, p.histFilterIDs
+	}
 	actions := slices.Clone(p.histActions)
 	for i, h := range actions {
 		if a, ok := p.findAction(h.ID); ok {
@@ -443,14 +447,52 @@ func (p *Plugin) historyFilters() (labels, ids []string) {
 		}
 		labels, ids = append(labels, label), append(ids, a.ID)
 	}
+	p.histFilterLabels = labels
+	p.histFilterIDs = ids
+	p.histFiltersDirty = false
+	p.histFiltersActionsRev = p.actionsRev
 	return labels, ids
 }
 
+// previewLine collapses whitespace and returns at most max runes in O(max) time
+// without scanning or allocating the entire input string.
 func previewLine(s string, max int) string {
-	one := strings.Join(strings.Fields(s), " ")
-	r := []rune(one)
-	if len(r) <= max {
-		return one
+	if max <= 0 || s == "" {
+		return ""
 	}
-	return string(r[:max]) + "…"
+	var b strings.Builder
+	b.Grow(min(len(s), max*2+4))
+	runes := 0
+	inSpace := true // trims leading whitespace
+	needSpace := false
+	truncated := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if !inSpace {
+				inSpace = true
+				needSpace = true
+			}
+			continue
+		}
+		if runes >= max {
+			truncated = true
+			break
+		}
+		if needSpace {
+			b.WriteByte(' ')
+			runes++
+			needSpace = false
+			if runes >= max {
+				truncated = true
+				break
+			}
+		}
+		b.WriteRune(r)
+		runes++
+		inSpace = false
+	}
+	if truncated {
+		b.WriteString("…")
+	}
+	return b.String()
 }

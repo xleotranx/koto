@@ -3,6 +3,8 @@
 package platform
 
 import (
+	"bytes"
+	"encoding/binary"
 	"strings"
 	"testing"
 	"time"
@@ -74,8 +76,62 @@ func TestClipboardFormatHelpers(t *testing.T) {
 	if isHGlobalClipFormat(2) {
 		t.Error("CF_BITMAP is not an HGLOBAL format")
 	}
-	if !isSynthesizedTextOrGDI(2) || !isSynthesizedTextOrGDI(9) {
-		t.Error("expected CF_BITMAP and CF_PALETTE to be marked synthesized")
+}
+
+func TestDimBGRABufferAndWriteCroppedBMP(t *testing.T) {
+	src := make([]byte, 4*4*4)
+	for i := 0; i < len(src); i += 4 {
+		src[i+0] = 100
+		src[i+1] = 200
+		src[i+2] = 50
+		src[i+3] = 0
+	}
+	dst := make([]byte, len(src))
+	dimBGRABuffer(dst, src)
+	if dst[0] != 57 || dst[1] != 115 || dst[2] != 28 || dst[3] != 255 {
+		t.Fatalf("dimBGRABuffer pixel = [%d %d %d %d], want [57 115 28 255]", dst[0], dst[1], dst[2], dst[3])
+	}
+
+	var buf bytes.Buffer
+	if err := writeCroppedBMP(&buf, src, 4, w32Rect{Left: 1, Top: 1, Right: 3, Bottom: 3}); err != nil {
+		t.Fatalf("writeCroppedBMP: %v", err)
+	}
+	raw := buf.Bytes()
+	if len(raw) != 54+2*2*4 {
+		t.Fatalf("BMP len = %d, want %d", len(raw), 54+16)
+	}
+	if raw[0] != 'B' || raw[1] != 'M' {
+		t.Fatalf("invalid BMP signature: %q", raw[:2])
+	}
+	if w := int32(binary.LittleEndian.Uint32(raw[18:22])); w != 2 {
+		t.Fatalf("BMP width = %d, want 2", w)
+	}
+	if h := int32(binary.LittleEndian.Uint32(raw[22:26])); h != -2 {
+		t.Fatalf("BMP height = %d, want -2 (top-down)", h)
+	}
+	if raw[54] != 100 || raw[55] != 200 || raw[56] != 50 {
+		t.Fatalf("BMP pixel = %v, want [100 200 50]", raw[54:57])
+	}
+}
+
+func TestSAPIVoiceCOMInitAndStop(t *testing.T) {
+	if !initSAPIVoice() {
+		t.Fatal("initSAPIVoice failed: expected Windows COM SAPI.SpVoice to initialize")
+	}
+	b := &windowsBridge{}
+	b.StopSpeaking()
+}
+
+func BenchmarkDimBGRABuffer4K(b *testing.B) {
+	const size = 3840 * 2160 * 4
+	src := make([]byte, size)
+	dst := make([]byte, size)
+	for i := range src {
+		src[i] = byte(i)
+	}
+	b.SetBytes(size)
+	for b.Loop() {
+		dimBGRABuffer(dst, src)
 	}
 }
 

@@ -53,23 +53,9 @@ func (p *Plugin) initTriggerSurfaces() {
 	})
 
 	p.dropHeight = 240
-	p.dropWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:             "Koto Quick Actions",
-		Width:             dropWidth,
-		Height:            p.dropHeight,
-		Panel:             true,
-		Frameless:         true,
-		Transparent:       true,
-		Hidden:            true,
-		AlwaysOnTop:       true,
-		DisableResize:     true,
-		DisableMinimize:   true,
-		DisableMaximize:   true,
-		DisableFullScreen: true,
-		CornerRadius:      12,
-		Vibrancy:          mygo.VibrancyGlass,
-		Content:           ui.View(p.dropdownView),
-	})
+	if p.panel == nil {
+		p.ensureDropWin()
+	}
 
 	p.syncIgnoredBundles()
 	p.bridge.SetMouseMonitorEnabled(p.setTrigger.Get())
@@ -103,18 +89,49 @@ func (p *Plugin) closeTriggerSurfaces() {
 	p.endSelection()
 }
 
+func (p *Plugin) ensureDropWin() {
+	if p.dropWin != nil {
+		return
+	}
+	p.dropWin = mygo.NewWindow(mygo.WindowOptions{
+		Title:             "Koto Quick Actions",
+		Width:             dropWidth,
+		Height:            p.dropHeight,
+		Panel:             true,
+		Frameless:         true,
+		Transparent:       true,
+		Hidden:            true,
+		AlwaysOnTop:       true,
+		DisableResize:     true,
+		DisableMinimize:   true,
+		DisableMaximize:   true,
+		DisableFullScreen: true,
+		CornerRadius:      12,
+		Vibrancy:          mygo.VibrancyGlass,
+		Content:           ui.View(p.dropdownView),
+	})
+}
+
 func (p *Plugin) ignoredApps() []ignoredApp {
 	if p.setIgnoredApps == nil {
 		return nil
 	}
 	raw := strings.TrimSpace(p.setIgnoredApps.Get())
+	if p.ignoredLoaded && raw == p.ignoredRaw {
+		return p.ignoredCache
+	}
+	p.ignoredLoaded = true
+	p.ignoredRaw = raw
 	if raw == "" {
+		p.ignoredCache = nil
 		return nil
 	}
 	var list []ignoredApp
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		p.ignoredCache = nil
 		return nil
 	}
+	p.ignoredCache = list
 	return list
 }
 
@@ -124,11 +141,18 @@ func (p *Plugin) saveIgnoredApps(list []ignoredApp) {
 	}
 	if len(list) == 0 {
 		_ = p.setIgnoredApps.Set("")
+		p.ignoredLoaded = true
+		p.ignoredRaw = ""
+		p.ignoredCache = nil
 		return
 	}
 	raw, err := json.Marshal(list)
 	if err == nil {
-		_ = p.setIgnoredApps.Set(string(raw))
+		s := string(raw)
+		_ = p.setIgnoredApps.Set(s)
+		p.ignoredLoaded = true
+		p.ignoredRaw = s
+		p.ignoredCache = slices.Clone(list)
 	}
 }
 
@@ -149,7 +173,7 @@ func (p *Plugin) ignoreApp(bundleID, appName string) {
 	if bundleID == "" {
 		return
 	}
-	list := p.ignoredApps()
+	list := slices.Clone(p.ignoredApps())
 	if slices.ContainsFunc(list, func(a ignoredApp) bool { return strings.EqualFold(a.BundleID, bundleID) }) {
 		return
 	}
@@ -162,7 +186,7 @@ func (p *Plugin) ignoreApp(bundleID, appName string) {
 }
 
 func (p *Plugin) unignoreApp(bundleID string) {
-	list := slices.DeleteFunc(p.ignoredApps(), func(a ignoredApp) bool {
+	list := slices.DeleteFunc(slices.Clone(p.ignoredApps()), func(a ignoredApp) bool {
 		return strings.EqualFold(a.BundleID, bundleID)
 	})
 	p.saveIgnoredApps(list)
@@ -328,6 +352,9 @@ func (p *Plugin) togglePillDropdown() {
 		return
 	}
 	p.dropdownOpen = !p.dropdownOpen
+	if p.dropWin == nil && mygo.App.IsReady() && !p.headless {
+		p.ensureDropWin()
+	}
 	if p.dropWin == nil {
 		return
 	}

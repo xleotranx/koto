@@ -8,17 +8,17 @@ Koto is a native desktop utility that turns the text you select into action — 
 
 ## Download
 
-[Download Koto 0.1.0 for Windows](https://github.com/xleotranx/koto/releases/download/v0.1.0/koto-setup-0.1.0-amd64.exe) — Windows 10/11 (64-bit), 9.7 MB
+[Download Koto 0.1.1 for Windows](https://github.com/xleotranx/koto/releases/download/v0.1.1/koto-setup-0.1.1-amd64.exe) — Windows 10/11 (64-bit), 9.7 MB
 
 Bring your own AI key (OpenCode Go, OpenAI, OpenRouter, or a local Ollama model). Your key stays in Windows Credential Manager. Deterministic actions like JSON, links, Base64, and file paths run locally.
 
 macOS build is coming soon.
 
-This first build is unsigned, so Windows SmartScreen may ask you to confirm it (`More info → Run anyway`).
+This build is unsigned, so Windows SmartScreen may ask you to confirm it (`More info → Run anyway`).
 
 ## Code signing policy
 
-Future releases are signed through [SignPath Foundation](https://signpath.org). Version 0.1.0 is unsigned.
+Future releases are signed through [SignPath Foundation](https://signpath.org). Releases through 0.1.1 are unsigned.
 
 - [Code signing policy](https://xleotranx.github.io/koto/code-signing.html)
 - [Privacy policy](https://xleotranx.github.io/koto/privacy.html)

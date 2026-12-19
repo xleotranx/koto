@@ -25,6 +25,8 @@ const (
 )
 
 var (
+	sseDataPrefix = []byte("data:")
+	sseDone       = []byte("[DONE]")
 	// ErrMissingKey indicates no API key was configured or set in OPENCODE_API_KEY.
 	ErrMissingKey = errors.New("API key is required")
 	// ErrInvalidKey indicates the provider rejected the API key (401/403).
@@ -64,13 +66,15 @@ type Client struct {
 	HTTP *http.Client
 }
 
-// NewClient returns a Client with sensible streaming timeouts.
+// NewClient returns a Client with sensible streaming timeouts and HTTP/2 keep-alive pooling.
 func NewClient() *Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 30 * time.Second
+	tr.MaxIdleConnsPerHost = 8
+	tr.IdleConnTimeout = 120 * time.Second
 	return &Client{
 		HTTP: &http.Client{
-			Transport: &http.Transport{
-				ResponseHeaderTimeout: 30 * time.Second,
-			},
+			Transport: tr,
 		},
 	}
 }
@@ -223,20 +227,20 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	streamed := false
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, ":") {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 || line[0] == ':' {
 			continue
 		}
-		if !strings.HasPrefix(line, "data:") {
+		if !bytes.HasPrefix(line, sseDataPrefix) {
 			continue
 		}
 		streamed = true
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
+		data := bytes.TrimSpace(bytes.TrimPrefix(line, sseDataPrefix))
+		if bytes.Equal(data, sseDone) {
 			break
 		}
 		var chunk sseChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		if err := json.Unmarshal(data, &chunk); err != nil {
 			continue
 		}
 		if chunk.Error != nil && chunk.Error.Message != "" {

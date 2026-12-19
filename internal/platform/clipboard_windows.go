@@ -51,7 +51,7 @@ func openClipboardWithRetry() bool {
 		if r, _, _ := procOpenClipboard.Call(0); r != 0 {
 			return true
 		}
-		time.Sleep(5 * time.Millisecond)
+		sleepHighRes(5 * time.Millisecond)
 	}
 	return false
 }
@@ -85,6 +85,9 @@ func backupClipboard() ([]savedClipFormat, bool) {
 	total := 0
 	var fmtID uintptr
 	hasUnicode := false
+	if r, _, _ := procIsClipboardFormatAvailable.Call(cfUnicodeText); r != 0 {
+		hasUnicode = true
+	}
 	for {
 		fmtID, _, _ = procEnumClipboardFormats.Call(fmtID)
 		if fmtID == 0 {
@@ -93,6 +96,10 @@ func backupClipboard() ([]savedClipFormat, bool) {
 		f := uint32(fmtID)
 		if f == cfUnicodeText {
 			hasUnicode = true
+		}
+		// Windows synthesizes CF_TEXT/CF_OEMTEXT automatically from CF_UNICODETEXT.
+		if hasUnicode && (f == 1 || f == 7) {
+			continue
 		}
 		if !isHGlobalClipFormat(f) {
 			continue
@@ -248,7 +255,7 @@ func copyViaClipboard() string {
 		30 * time.Millisecond, 40 * time.Millisecond, 60 * time.Millisecond,
 	}
 	for _, wait := range polls {
-		time.Sleep(wait)
+		sleepHighRes(wait)
 		if clipSeqNum() != before {
 			var text string
 			if openClipboardWithRetry() {
