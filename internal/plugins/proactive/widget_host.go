@@ -228,12 +228,17 @@ func (h *widgetHost) Fetch(f openui.Fetch) {
 			if strings.TrimSpace(binding.DataFile) == "" {
 				return fetchResult{}, errors.New("no data file is bound to this widget")
 			}
-			rawRows, _ := f.Args["rows"].([]any)
+			rawRows, ok := f.Args["rows"].([]any)
+			if !ok {
+				return fetchResult{}, errors.New("file.write_table needs a rows array")
+			}
 			rows := make([]map[string]any, 0, len(rawRows))
-			for _, it := range rawRows {
-				if m, ok := it.(map[string]any); ok {
-					rows = append(rows, m)
+			for i, it := range rawRows {
+				m, ok := it.(map[string]any)
+				if !ok {
+					return fetchResult{}, fmt.Errorf("file.write_table row %d is not an object", i+1)
 				}
+				rows = append(rows, m)
 			}
 			var headers []string
 			if rawHdrs, ok := f.Args["headers"].([]any); ok {

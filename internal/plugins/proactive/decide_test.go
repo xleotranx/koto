@@ -121,6 +121,23 @@ func TestAIDecisionParseAndHoverLock(t *testing.T) {
 	}
 }
 
+func TestAIDecisionRunsWithLocalOllamaWithoutKey(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+	r := newRig(t)
+	_ = r.saveSecretKey("")
+	_ = r.setAISuggest.Set(true)
+	r.answer.Store(`{"id":"rewrite"}`)
+	sel := proactive.SelectionContext{Text: "please make this clearer today", Writable: true}
+	r.selection = sel
+	r.pillPrimary = r.resolveInstantAction(sel, nil)
+	r.scheduleAIDecision(sel)
+	time.Sleep(aiSuggestDebounce + 80*time.Millisecond)
+	r.h.Flush()
+	if r.aiPickID != "rewrite" {
+		t.Fatalf("AI decision did not run for local Ollama: aiPickID=%q", r.aiPickID)
+	}
+}
+
 func TestScheduleAIDecisionSkipsInstantSuggestionWinner(t *testing.T) {
 	r := newRig(t)
 	_ = r.setAISuggest.Set(true)

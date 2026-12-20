@@ -59,7 +59,7 @@ func (b *windowsBridge) replaceEditor(token uint64, hwnd uintptr, target automat
 	}
 	// Windows synthesizes additional formats on CloseClipboard.
 	seq := clipSeqNum()
-	if current, _, _ := user32.NewProc("GetClipboardOwner").Call(); current != owner {
+	if current, _, _ := procGetClipboardOwner.Call(); current != owner {
 		return false
 	}
 	defer func() {

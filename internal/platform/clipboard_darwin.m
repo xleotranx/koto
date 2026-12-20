@@ -1,5 +1,6 @@
 //go:build darwin && cgo
 
+#import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 
 #include "clipboard_darwin.h"
@@ -49,7 +50,13 @@ static bool user_is_copying(void) {
            CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, kVK_ANSI_X);
 }
 
-NSString *koto_copy_via_pasteboard(NSPasteboard *pb, void (^send_copy)(void)) {
+static bool front_is_target(int target_pid) {
+    if (target_pid <= 0) return true;
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    return front != nil && front.processIdentifier == target_pid;
+}
+
+NSString *koto_copy_via_pasteboard(NSPasteboard *pb, int target_pid, void (^send_copy)(void)) {
     if (atomic_flag_test_and_set(&g_copying)) return nil;
     NSInteger before = pb.changeCount;
     NSArray<NSPasteboardItem *> *saved = backup(pb);
@@ -73,14 +80,20 @@ NSString *koto_copy_via_pasteboard(NSPasteboard *pb, void (^send_copy)(void)) {
         }
     }
 
-    // A slow app may still answer. Its text comes too late to use, but the
-    // user's clipboard must come back, unless the user is the one copying.
+    // A slow app may still answer. Restore only a copy from the target app,
+    // and only if no second copy lands while we check.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
             for (int i = 0; i < kLatePolls; i++) {
                 usleep(kLatePollUs);
                 if (pb.changeCount == before) continue;
-                if (!user_is_copying()) restore(pb, saved);
+                NSInteger seq = pb.changeCount;
+                if (front_is_target(target_pid) && !user_is_copying()) {
+                    usleep(20000);
+                    if (pb.changeCount == seq && front_is_target(target_pid) && !user_is_copying()) {
+                        restore(pb, saved);
+                    }
+                }
                 break;
             }
             atomic_flag_clear(&g_copying);

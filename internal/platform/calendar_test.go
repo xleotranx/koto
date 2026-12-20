@@ -1,10 +1,41 @@
 package platform
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 )
+
+func TestCleanupOldEventFiles(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	oldPath := filepath.Join(dir, "koto-event-old.ics")
+	freshPath := filepath.Join(dir, "koto-event-new.ics")
+	otherPath := filepath.Join(dir, "other.ics")
+	for _, p := range []string{oldPath, freshPath, otherPath} {
+		if err := os.WriteFile(p, []byte("event"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := now.Add(-25 * time.Hour)
+	if err := os.Chtimes(oldPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(otherPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	cleanupOldEventFiles(dir, now, 24*time.Hour)
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatal("old event file was not removed")
+	}
+	for _, p := range []string{freshPath, otherPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s was removed: %v", p, err)
+		}
+	}
+}
 
 func TestParseCalendarTime(t *testing.T) {
 	got, err := parseCalendarTime("2026-12-17 15:30:05")

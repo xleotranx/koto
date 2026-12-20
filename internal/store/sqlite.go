@@ -428,12 +428,12 @@ func (s *Store) AddHistory(e HistoryEntry) error {
 	if err != nil {
 		return err
 	}
-	// Fast indexed check: only run the prune DELETE when there are > 1000 rows.
-	var cutoff int64
-	if err := s.db.QueryRow(`SELECT created_at FROM history ORDER BY created_at DESC LIMIT 1 OFFSET 1000`).Scan(&cutoff); err == nil {
+	// Fast indexed check: only run the prune DELETE when there are > 1000 unstarred rows.
+	var one int
+	if err := s.db.QueryRow(`SELECT 1 FROM history WHERE starred = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET 1000`).Scan(&one); err == nil {
 		_, _ = s.db.Exec(`
 			DELETE FROM history WHERE starred = 0 AND id NOT IN (
-				SELECT id FROM history ORDER BY created_at DESC LIMIT 1000
+				SELECT id FROM history WHERE starred = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1000
 			)`)
 	}
 	return nil

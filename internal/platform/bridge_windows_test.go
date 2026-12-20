@@ -69,6 +69,18 @@ func TestBuildICS(t *testing.T) {
 	}
 }
 
+func TestLateClipboardRestoreOnlyForTargetApp(t *testing.T) {
+	if shouldRestoreLateClipboard(10, 20, false) {
+		t.Fatal("restored over another app's copy")
+	}
+	if shouldRestoreLateClipboard(10, 10, true) {
+		t.Fatal("restored while the user was copying")
+	}
+	if !shouldRestoreLateClipboard(10, 10, false) {
+		t.Fatal("did not restore the target app's late copy")
+	}
+}
+
 func TestClipboardFormatHelpers(t *testing.T) {
 	if !isHGlobalClipFormat(cfUnicodeText) || !isHGlobalClipFormat(0xC001) {
 		t.Error("expected UnicodeText and registered formats to be HGLOBAL")

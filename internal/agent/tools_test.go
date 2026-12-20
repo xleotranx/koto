@@ -31,6 +31,17 @@ func resultTextOf(res pigagent.AgentToolResult) string {
 	return b.String()
 }
 
+func TestStripHTMLTextHandlesMalformedInputAndRuneLimit(t *testing.T) {
+	malformed := strings.Repeat("<", 128<<10)
+	got := stripHTMLText([]byte(malformed), 12000)
+	if len(got) > 12003 || !strings.HasSuffix(got, "...") {
+		t.Fatalf("malformed output = len %d, suffix %q", len(got), got[max(0, len(got)-3):])
+	}
+	if got := stripHTMLText([]byte("aaaa😀"), 5); got != "aaaa..." {
+		t.Fatalf("partial rune output = %q, want %q", got, "aaaa...")
+	}
+}
+
 func TestReadFileToolOnlyAllowsReferencedPaths(t *testing.T) {
 	dir := t.TempDir()
 	allowedFile := filepath.Join(dir, "allowed.txt")

@@ -15,10 +15,13 @@ import (
 	"io"
 	"iter"
 	"maps"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +142,22 @@ func WriteTable(path string, rows []map[string]any, headers []string, expectedRe
 	if len(cols) > MaxColumns {
 		return "", fmt.Errorf("too many columns (%d > %d)", len(cols), MaxColumns)
 	}
+	seenCols := make(map[string]bool, len(cols))
+	for _, col := range cols {
+		if seenCols[col] {
+			return "", fmt.Errorf("duplicate column %q", col)
+		}
+		seenCols[col] = true
+	}
+	if len(headers) > 0 {
+		for i, row := range rows {
+			for col := range row {
+				if !seenCols[col] {
+					return "", fmt.Errorf("row %d has column %q not in headers", i+1, col)
+				}
+			}
+		}
+	}
 
 	path = strings.TrimSpace(path)
 	ext := strings.ToLower(filepath.Ext(path))
@@ -191,6 +210,44 @@ func ReadText(path string) (string, string, error) {
 		return "", "", err
 	}
 	return string(raw), HashBytes(raw), nil
+}
+
+const maxFingerprintCacheEntries = 64
+
+var fingerprintCacheTTL = 5 * time.Second
+
+type fingerprintCacheKey struct{ folder, file string }
+type fingerprintCacheEntry struct {
+	fp string
+	at time.Time
+}
+
+var (
+	fingerprintCacheMu sync.Mutex
+	fingerprintCache   = map[fingerprintCacheKey]fingerprintCacheEntry{}
+)
+
+// FingerprintCached shares a recent Fingerprint result between watchers that
+// watch the same folder or file.
+func FingerprintCached(b Binding) (string, error) {
+	key := fingerprintCacheKey{strings.TrimSpace(b.Folder), strings.TrimSpace(b.DataFile)}
+	fingerprintCacheMu.Lock()
+	if entry, ok := fingerprintCache[key]; ok && time.Since(entry.at) < fingerprintCacheTTL {
+		fingerprintCacheMu.Unlock()
+		return entry.fp, nil
+	}
+	fingerprintCacheMu.Unlock()
+	fp, err := Fingerprint(b)
+	if err != nil {
+		return "", err
+	}
+	fingerprintCacheMu.Lock()
+	if len(fingerprintCache) >= maxFingerprintCacheEntries {
+		clear(fingerprintCache)
+	}
+	fingerprintCache[key] = fingerprintCacheEntry{fp: fp, at: time.Now()}
+	fingerprintCacheMu.Unlock()
+	return fp, nil
 }
 
 // Fingerprint computes a deterministic SHA-256 digest of the bound folder's
@@ -290,11 +347,21 @@ func parseDelimited(raw []byte, comma rune) ([]map[string]any, []string, error) 
 	if len(headers) > MaxColumns {
 		return nil, nil, fmt.Errorf("too many columns (%d > %d)", len(headers), MaxColumns)
 	}
+	seen := make(map[string]bool, len(headers))
+	for _, h := range headers {
+		if seen[h] {
+			return nil, nil, fmt.Errorf("duplicate column %q", h)
+		}
+		seen[h] = true
+	}
 	if len(recs)-1 > MaxRows {
 		return nil, nil, fmt.Errorf("too many rows (%d > %d)", len(recs)-1, MaxRows)
 	}
 	rows := make([]map[string]any, 0, len(recs)-1)
-	for _, rec := range recs[1:] {
+	for rowIndex, rec := range recs[1:] {
+		if len(rec) > len(headers) {
+			return nil, nil, fmt.Errorf("row %d has %d fields, header has %d", rowIndex+2, len(rec), len(headers))
+		}
 		row := make(map[string]any, len(headers))
 		for i, h := range headers {
 			if i < len(rec) {
@@ -337,9 +404,22 @@ func parseJSONRows(raw []byte) ([]map[string]any, []string, error) {
 	if len(trimmed) == 0 {
 		return []map[string]any{}, []string{}, nil
 	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
 	var rows []map[string]any
-	if err := json.Unmarshal(trimmed, &rows); err != nil {
+	if err := dec.Decode(&rows); err != nil {
 		return nil, nil, fmt.Errorf("expected a JSON array of objects: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, nil, fmt.Errorf("expected a JSON array of objects: trailing data")
+	}
+	for i, row := range rows {
+		exact, err := exactJSONValue(row)
+		if err != nil {
+			return nil, nil, fmt.Errorf("row %d: %w", i+1, err)
+		}
+		rows[i] = exact.(map[string]any)
 	}
 	if len(rows) > MaxRows {
 		return nil, nil, fmt.Errorf("too many rows (%d > %d)", len(rows), MaxRows)
@@ -349,6 +429,51 @@ func parseJSONRows(raw []byte) ([]map[string]any, []string, error) {
 		return nil, nil, fmt.Errorf("too many columns (%d > %d)", len(headers), MaxColumns)
 	}
 	return rows, headers, nil
+}
+
+// exactJSONValue turns decoded JSON numbers into float64 only when writing
+// them back produces the same value. Other numbers would be silently rounded.
+func exactJSONValue(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		raw := string(v)
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, fmt.Errorf("number %s is out of range", raw)
+		}
+		written, err := json.Marshal(f)
+		if err != nil {
+			return nil, err
+		}
+		original, ok1 := new(big.Rat).SetString(raw)
+		roundTrip, ok2 := new(big.Rat).SetString(string(written))
+		if !ok1 || !ok2 || original.Cmp(roundTrip) != 0 {
+			return nil, fmt.Errorf("number %s cannot be represented exactly; store it as a string", raw)
+		}
+		return f, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			exact, err := exactJSONValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = exact
+		}
+		return out, nil
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			exact, err := exactJSONValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = exact
+		}
+		return out, nil
+	default:
+		return v, nil
+	}
 }
 
 func encodeJSONRows(rows []map[string]any) ([]byte, error) {

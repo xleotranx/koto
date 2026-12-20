@@ -56,7 +56,9 @@ func (b *windowsBridge) CreateCalendarEvent(ctx context.Context, title, startISO
 		return CalendarPending, fmt.Errorf("calendar: title is required")
 	}
 
-	ics := buildICS(title, start, end, time.Now(), notes)
+	now := time.Now()
+	cleanupOldEventFiles(os.TempDir(), now, 24*time.Hour)
+	ics := buildICS(title, start, end, now, notes)
 	f, err := os.CreateTemp("", "koto-event-*.ics")
 	if err != nil {
 		return CalendarPending, fmt.Errorf("calendar: %w", err)
@@ -82,5 +84,6 @@ func (b *windowsBridge) CreateCalendarEvent(ctx context.Context, title, startISO
 		_ = os.Remove(path)
 		return CalendarPending, fmt.Errorf("calendar: couldn't open event file (%v)", callErr)
 	}
+	time.AfterFunc(5*time.Minute, func() { _ = os.Remove(path) })
 	return CalendarImportOpened, nil
 }

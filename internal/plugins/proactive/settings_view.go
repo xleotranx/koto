@@ -453,93 +453,6 @@ func (p *Plugin) runActionLiveTest() {
 	})
 }
 
-func (p *Plugin) settingsTriggerView(c *ui.Context) {
-	pal := native.PaletteFor(c)
-
-	ui.Column(c).FillWidth().Gap(settingsGap).Children(func() {
-		if p.bridge.SupportsNative() {
-			if needsOSPermissions() {
-				ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, "macOS Permissions").FontSize(13).FontWeight(600).TextColor(pal.Text)
-						ui.Text(c, "System Settings → Privacy & Security → Accessibility").FontSize(12).TextColor(pal.Muted)
-					})
-					settingsPermissionRow(c, pal, "perm:ax", "Accessibility", "Required to read selected text and replace in place",
-						p.accessibilityTrusted(), "Open System Settings", func() {
-							p.invalidatePermissions()
-							p.bridge.RequestAccessibility()
-						})
-					settingsPermissionRow(c, pal, "perm:ocr", "Screen Recording", "Required for Screen OCR",
-						p.screenCaptureTrusted(), "Open System Settings", func() {
-							p.invalidatePermissions()
-							p.bridge.RequestScreenCapture()
-						})
-				})
-				ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
-			}
-		} else {
-			ui.Box(c).FillWidth().Padding(10, 12).Radius(10).
-				Background(pal.Warning.Alpha(0.12)).Border(1, pal.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, "Native selection and OS actions are unavailable in this build (run with native platform support).").
-					FontSize(12).TextColor(pal.Text)
-			})
-			ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
-		}
-
-		trigOn := p.setTrigger != nil && p.setTrigger.Get()
-		c.Key("set:trig")
-		settingsSwitch(c, pal, &trigOn, "Show floating button on text selection", func() {
-			p.setSelectionTrigger(trigOn)
-		})
-
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			aiOn := p.setAISuggest != nil && p.setAISuggest.Get()
-			c.Key("set:aisug")
-			settingsSwitch(c, pal, &aiOn, "AI Smart Suggestion on select", func() {
-				if p.setAISuggest != nil {
-					_ = p.setAISuggest.Set(aiOn)
-				}
-			})
-			ui.Text(c, "Uses your AI model after a brief pause to pick the best action for the selected text.").FontSize(12).TextColor(pal.Muted)
-		})
-
-		ui.Row(c).FillWidth().Height(controlHeight).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "Global shortcut").FontSize(13).TextColor(pal.Text).Width(140)
-			ui.Box(c).Padding(3, 8).Radius(6).Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
-				ui.Text(c, triggerShortcutLabel()).FontSize(12).FontWeight(600).TextColor(pal.Text)
-			})
-			ui.Text(c, "Trigger on selection or open quick input").FontSize(12).TextColor(pal.Muted)
-		})
-
-		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
-
-		ignored := p.ignoredApps()
-		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
-			ui.Text(c, "Paused Apps").FontSize(13).FontWeight(600).TextColor(pal.Text)
-			if len(ignored) == 0 {
-				ui.Text(c, "No paused apps. You can pause Koto on an app from the ▾ quick menu.").FontSize(12).TextColor(pal.Muted)
-			} else {
-				for _, app := range ignored {
-					a := app
-					c.Key("ign:" + a.BundleID)
-					ui.Row(c).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).AlignItems(ui.Center).
-						Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
-						ui.Text(c, a.AppName).FontSize(13).FontWeight(500).TextColor(pal.Text)
-						if a.BundleID != a.AppName {
-							ui.Text(c, a.BundleID).FontSize(11.5).TextColor(pal.Muted).Width(0).Grow(1).SingleLine()
-						} else {
-							ui.Spacer(c)
-						}
-						iconButton(c, pal, "Resume "+a.AppName, iconClose(), native.ButtonGhost, func() {
-							p.unignoreApp(a.BundleID)
-						})
-					})
-				}
-			}
-		})
-	})
-}
-
 func (p *Plugin) settingsProviderView(c *ui.Context) {
 	pal := native.PaletteFor(c)
 	curPreset := p.setPreset.Get()
@@ -681,6 +594,17 @@ func (p *Plugin) settingsGeneralView(c *ui.Context) {
 		c.Key("set:trig")
 		settingsSwitch(c, pal, &trigOn, "Show pill on text selection ("+triggerShortcutLabel()+")", func() {
 			p.setSelectionTrigger(trigOn)
+		})
+
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			aiOn := p.setAISuggest != nil && p.setAISuggest.Get()
+			c.Key("set:aisug")
+			settingsSwitch(c, pal, &aiOn, "AI Smart Suggestion on select", func() {
+				if p.setAISuggest != nil {
+					_ = p.setAISuggest.Set(aiOn)
+				}
+			})
+			ui.Text(c, "Uses your AI model after a brief pause to pick the best action for the selected text.").FontSize(12).TextColor(pal.Muted)
 		})
 
 		if needsOSPermissions() && p.bridge.SupportsNative() {

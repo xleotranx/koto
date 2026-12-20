@@ -392,7 +392,11 @@ func (p *Plugin) scheduleAIDecision(sel proactive.SelectionContext) {
 	if p.setAISuggest == nil || !p.setAISuggest.Get() {
 		return
 	}
-	if strings.TrimSpace(p.effectiveAPIKey()) == "" || !hasAtLeastRunes(strings.TrimSpace(sel.Text), 12) {
+	noKey := strings.TrimSpace(p.effectiveAPIKey()) == ""
+	if noKey && !llm.IsLocalURL(p.setBaseURL.Get()) {
+		return
+	}
+	if !hasAtLeastRunes(strings.TrimSpace(sel.Text), 12) {
 		return
 	}
 	actions := append([]proactive.Action(nil), p.actions...)

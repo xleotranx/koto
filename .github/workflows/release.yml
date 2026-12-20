@@ -28,6 +28,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Run tests
+        shell: pwsh
+        env:
+          GOWORK: "off"
+          CGO_ENABLED: "0"
+        run: go test ./...
+
       - name: Build Windows installer
         id: build
         shell: pwsh

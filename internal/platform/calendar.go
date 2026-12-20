@@ -2,6 +2,8 @@ package platform
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -17,6 +19,27 @@ func parseCalendarDateTime(raw string) (time.Time, error) {
 		return t.In(time.Local), nil
 	}
 	return time.Time{}, fmt.Errorf("calendar: invalid date %q", raw)
+}
+
+// cleanupOldEventFiles removes leftover calendar files older than maxAge.
+func cleanupOldEventFiles(dir string, now time.Time, maxAge time.Duration) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "koto-event-") || !strings.HasSuffix(name, ".ics") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 // parseCalendarTime parses a model-provided timestamp and returns its local

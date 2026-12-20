@@ -38,60 +38,61 @@ func systemDirectory() string {
 }
 
 func systemDLL(name string) *syscall.LazyDLL { return syscall.NewLazyDLL(sysDir + `\` + name) }
-func hasProc(p *syscall.LazyProc) bool     { return p.Find() == nil }
+func hasProc(p *syscall.LazyProc) bool       { return p.Find() == nil }
 
 var (
-	procGetCurrentProcessId         = kernel32.NewProc("GetCurrentProcessId")
-	procGetCurrentThreadId          = kernel32.NewProc("GetCurrentThreadId")
-	procOpenProcess                 = kernel32.NewProc("OpenProcess")
-	procCloseHandle                 = kernel32.NewProc("CloseHandle")
-	procQueryFullProcessImageNameW  = kernel32.NewProc("QueryFullProcessImageNameW")
-	procGlobalAlloc                 = kernel32.NewProc("GlobalAlloc")
-	procGlobalFree                  = kernel32.NewProc("GlobalFree")
-	procGlobalLock                  = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock                = kernel32.NewProc("GlobalUnlock")
-	procGlobalSize                  = kernel32.NewProc("GlobalSize")
-	procCreateWaitableTimerExW      = kernel32.NewProc("CreateWaitableTimerExW")
-	procSetWaitableTimer            = kernel32.NewProc("SetWaitableTimer")
-	procWaitForSingleObject         = kernel32.NewProc("WaitForSingleObject")
+	procGetCurrentProcessId        = kernel32.NewProc("GetCurrentProcessId")
+	procGetCurrentThreadId         = kernel32.NewProc("GetCurrentThreadId")
+	procOpenProcess                = kernel32.NewProc("OpenProcess")
+	procCloseHandle                = kernel32.NewProc("CloseHandle")
+	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
+	procGlobalAlloc                = kernel32.NewProc("GlobalAlloc")
+	procGlobalFree                 = kernel32.NewProc("GlobalFree")
+	procGlobalLock                 = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock               = kernel32.NewProc("GlobalUnlock")
+	procGlobalSize                 = kernel32.NewProc("GlobalSize")
+	procCreateWaitableTimerExW     = kernel32.NewProc("CreateWaitableTimerExW")
+	procSetWaitableTimer           = kernel32.NewProc("SetWaitableTimer")
+	procWaitForSingleObject        = kernel32.NewProc("WaitForSingleObject")
 
-	procGetForegroundWindow         = user32.NewProc("GetForegroundWindow")
-	procGetWindowThreadProcessId    = user32.NewProc("GetWindowThreadProcessId")
-	procGetGUIThreadInfo            = user32.NewProc("GetGUIThreadInfo")
-	procGetClassNameW               = user32.NewProc("GetClassNameW")
-	procGetWindowTextW              = user32.NewProc("GetWindowTextW")
-	procGetWindowTextLengthW        = user32.NewProc("GetWindowTextLengthW")
-	procGetWindowLongPtrW           = user32.NewProc("GetWindowLongPtrW")
-	procSendMessageTimeoutW         = user32.NewProc("SendMessageTimeoutW")
-	procIsWindow                    = user32.NewProc("IsWindow")
-	procIsWindowVisible             = user32.NewProc("IsWindowVisible")
-	procWindowFromPoint             = user32.NewProc("WindowFromPoint")
-	procGetAncestor                 = user32.NewProc("GetAncestor")
-	procGetCursorPos                = user32.NewProc("GetCursorPos")
-	procSetWindowPos                = user32.NewProc("SetWindowPos")
-	procSetWindowsHookExW           = user32.NewProc("SetWindowsHookExW")
-	procUnhookWindowsHookEx         = user32.NewProc("UnhookWindowsHookEx")
-	procCallNextHookEx              = user32.NewProc("CallNextHookEx")
-	procGetMessageW                 = user32.NewProc("GetMessageW")
-	procTranslateMessage            = user32.NewProc("TranslateMessage")
-	procDispatchMessageW            = user32.NewProc("DispatchMessageW")
-	procPostThreadMessageW          = user32.NewProc("PostThreadMessageW")
-	procGetDoubleClickTime          = user32.NewProc("GetDoubleClickTime")
-	procMonitorFromPoint            = user32.NewProc("MonitorFromPoint")
-	procGetMonitorInfoW             = user32.NewProc("GetMonitorInfoW")
-	procEnumDisplayMonitors         = user32.NewProc("EnumDisplayMonitors")
-	procGetSystemMetrics            = user32.NewProc("GetSystemMetrics")
-	procGetAsyncKeyState            = user32.NewProc("GetAsyncKeyState")
-	procSendInput                   = user32.NewProc("SendInput")
-	procOpenClipboard               = user32.NewProc("OpenClipboard")
-	procCloseClipboard              = user32.NewProc("CloseClipboard")
-	procEmptyClipboard              = user32.NewProc("EmptyClipboard")
-	procGetClipboardData            = user32.NewProc("GetClipboardData")
-	procSetClipboardData            = user32.NewProc("SetClipboardData")
-	procEnumClipboardFormats        = user32.NewProc("EnumClipboardFormats")
-	procCountClipboardFormats       = user32.NewProc("CountClipboardFormats")
-	procGetClipboardSequenceNumber  = user32.NewProc("GetClipboardSequenceNumber")
-	procIsClipboardFormatAvailable  = user32.NewProc("IsClipboardFormatAvailable")
+	procGetForegroundWindow        = user32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcessId   = user32.NewProc("GetWindowThreadProcessId")
+	procGetGUIThreadInfo           = user32.NewProc("GetGUIThreadInfo")
+	procGetClassNameW              = user32.NewProc("GetClassNameW")
+	procGetWindowTextW             = user32.NewProc("GetWindowTextW")
+	procGetWindowTextLengthW       = user32.NewProc("GetWindowTextLengthW")
+	procGetWindowLongPtrW          = user32.NewProc("GetWindowLongPtrW")
+	procSendMessageTimeoutW        = user32.NewProc("SendMessageTimeoutW")
+	procIsWindow                   = user32.NewProc("IsWindow")
+	procIsWindowVisible            = user32.NewProc("IsWindowVisible")
+	procWindowFromPoint            = user32.NewProc("WindowFromPoint")
+	procGetAncestor                = user32.NewProc("GetAncestor")
+	procGetCursorPos               = user32.NewProc("GetCursorPos")
+	procSetWindowPos               = user32.NewProc("SetWindowPos")
+	procSetWindowsHookExW          = user32.NewProc("SetWindowsHookExW")
+	procUnhookWindowsHookEx        = user32.NewProc("UnhookWindowsHookEx")
+	procCallNextHookEx             = user32.NewProc("CallNextHookEx")
+	procGetMessageW                = user32.NewProc("GetMessageW")
+	procTranslateMessage           = user32.NewProc("TranslateMessage")
+	procDispatchMessageW           = user32.NewProc("DispatchMessageW")
+	procPostThreadMessageW         = user32.NewProc("PostThreadMessageW")
+	procGetDoubleClickTime         = user32.NewProc("GetDoubleClickTime")
+	procMonitorFromPoint           = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfoW            = user32.NewProc("GetMonitorInfoW")
+	procEnumDisplayMonitors        = user32.NewProc("EnumDisplayMonitors")
+	procGetSystemMetrics           = user32.NewProc("GetSystemMetrics")
+	procGetAsyncKeyState           = user32.NewProc("GetAsyncKeyState")
+	procSendInput                  = user32.NewProc("SendInput")
+	procOpenClipboard              = user32.NewProc("OpenClipboard")
+	procCloseClipboard             = user32.NewProc("CloseClipboard")
+	procEmptyClipboard             = user32.NewProc("EmptyClipboard")
+	procGetClipboardData           = user32.NewProc("GetClipboardData")
+	procGetClipboardOwner          = user32.NewProc("GetClipboardOwner")
+	procSetClipboardData           = user32.NewProc("SetClipboardData")
+	procEnumClipboardFormats       = user32.NewProc("EnumClipboardFormats")
+	procCountClipboardFormats      = user32.NewProc("CountClipboardFormats")
+	procGetClipboardSequenceNumber = user32.NewProc("GetClipboardSequenceNumber")
+	procIsClipboardFormatAvailable = user32.NewProc("IsClipboardFormatAvailable")
 
 	procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
@@ -146,16 +147,12 @@ const (
 	timerAllAccess             = 0x001F0003
 	infiniteWait               = 0xFFFFFFFF
 	dipCacheTTL                = 2 * time.Second
-	maxExeCacheEntries         = 64
 )
 
 var (
 	dipCacheMu sync.Mutex
 	dipCache   winDIPSpace
 	dipCacheAt time.Time
-
-	exeCacheMu sync.Mutex
-	exeCache   = map[uint32]string{}
 )
 
 // sleepHighRes sleeps with ~1ms precision on Windows 10 1803+ using a
@@ -322,13 +319,6 @@ func windowProcessExeByPID(pid uint32) string {
 	if pid == 0 {
 		return ""
 	}
-	exeCacheMu.Lock()
-	if cached, ok := exeCache[pid]; ok {
-		exeCacheMu.Unlock()
-		return cached
-	}
-	exeCacheMu.Unlock()
-
 	hProc, _, _ := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(pid))
 	if hProc == 0 {
 		return ""
@@ -340,15 +330,7 @@ func windowProcessExeByPID(pid uint32) string {
 	if r == 0 || sz == 0 {
 		return ""
 	}
-	exePath := syscall.UTF16ToString(buf[:sz])
-
-	exeCacheMu.Lock()
-	if len(exeCache) >= maxExeCacheEntries {
-		clear(exeCache)
-	}
-	exeCache[pid] = exePath
-	exeCacheMu.Unlock()
-	return exePath
+	return syscall.UTF16ToString(buf[:sz])
 }
 
 func windowTitleText(hwnd uintptr) string {
@@ -365,32 +347,32 @@ func windowTitleText(hwnd uintptr) string {
 }
 
 var knownAppNames = map[string]string{
-	"notepad.exe":             "Notepad",
-	"code.exe":                "VS Code",
-	"code - insiders.exe":     "VS Code Insiders",
-	"cursor.exe":              "Cursor",
-	"zed.exe":                 "Zed",
-	"chrome.exe":              "Chrome",
-	"msedge.exe":              "Edge",
-	"firefox.exe":             "Firefox",
-	"brave.exe":               "Brave",
-	"windowsterminal.exe":     "Windows Terminal",
-	"cmd.exe":                 "Command Prompt",
-	"powershell.exe":          "PowerShell",
-	"pwsh.exe":                "PowerShell",
-	"slack.exe":               "Slack",
-	"discord.exe":             "Discord",
-	"notion.exe":              "Notion",
-	"obsidian.exe":            "Obsidian",
-	"winword.exe":             "Word",
-	"excel.exe":               "Excel",
-	"powerpnt.exe":            "PowerPoint",
-	"olk.exe":                 "Outlook",
-	"outlook.exe":             "Outlook",
-	"teams.exe":               "Teams",
-	"ms-teams.exe":            "Teams",
-	"sublime_text.exe":        "Sublime Text",
-	"explorer.exe":            "File Explorer",
+	"notepad.exe":              "Notepad",
+	"code.exe":                 "VS Code",
+	"code - insiders.exe":      "VS Code Insiders",
+	"cursor.exe":               "Cursor",
+	"zed.exe":                  "Zed",
+	"chrome.exe":               "Chrome",
+	"msedge.exe":               "Edge",
+	"firefox.exe":              "Firefox",
+	"brave.exe":                "Brave",
+	"windowsterminal.exe":      "Windows Terminal",
+	"cmd.exe":                  "Command Prompt",
+	"powershell.exe":           "PowerShell",
+	"pwsh.exe":                 "PowerShell",
+	"slack.exe":                "Slack",
+	"discord.exe":              "Discord",
+	"notion.exe":               "Notion",
+	"obsidian.exe":             "Obsidian",
+	"winword.exe":              "Word",
+	"excel.exe":                "Excel",
+	"powerpnt.exe":             "PowerPoint",
+	"olk.exe":                  "Outlook",
+	"outlook.exe":              "Outlook",
+	"teams.exe":                "Teams",
+	"ms-teams.exe":             "Teams",
+	"sublime_text.exe":         "Sublime Text",
+	"explorer.exe":             "File Explorer",
 	"applicationframehost.exe": "Windows App",
 }
 
@@ -1197,10 +1179,10 @@ func (b *windowsBridge) SetDesktopLevel(window uintptr, desktop bool) {
 	procSetWindowPos.Call(window, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 }
 
-func (b *windowsBridge) AccessibilityTrusted() bool  { return true }
-func (b *windowsBridge) RequestAccessibility()       {}
-func (b *windowsBridge) ScreenCaptureTrusted() bool  { return true }
-func (b *windowsBridge) RequestScreenCapture()       {}
+func (b *windowsBridge) AccessibilityTrusted() bool { return true }
+func (b *windowsBridge) RequestAccessibility()      {}
+func (b *windowsBridge) ScreenCaptureTrusted() bool { return true }
+func (b *windowsBridge) RequestScreenCapture()      {}
 
 func (b *windowsBridge) OpenPath(path string, line int) error {
 	path, err := resolvePath(path)

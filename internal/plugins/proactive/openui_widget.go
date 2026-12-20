@@ -194,8 +194,8 @@ func (p *Plugin) runWorkbenchOpenUIFollowup(instruction string) {
 
 	act, _ := p.findAction(p.selectedAction)
 	var binding widgetdata.Binding
-	if idx := slices.IndexFunc(p.desk, func(d *deskWidget) bool { return d.ID == p.deskTarget }); idx >= 0 {
-		binding = widgetdata.Binding{Folder: p.desk[idx].Folder, DataFile: p.desk[idx].DataFile}
+	if p.deskTarget != "" {
+		binding = widgetdata.Binding{Folder: p.deskFolderDraft, DataFile: p.deskFileDraft}
 	}
 
 	base := p.wbWidget
@@ -233,39 +233,117 @@ func (p *Plugin) runWorkbenchOpenUIFollowup(instruction string) {
 
 var (
 	reOpenUIListDecl = regexp.MustCompile(`(?m)^\s*\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\[[^\r\n]*\])\s*$`)
+	reOpenUIListMut  = regexp.MustCompile(`@(?:Append|Update|UpdateAll|Remove)\(\s*\$([A-Za-z_][A-Za-z0-9_]*)`)
+	reOpenUIListEach = regexp.MustCompile(`@Each\(\s*\$([A-Za-z_][A-Za-z0-9_]*)`)
 	reUnquotedKey    = regexp.MustCompile(`([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)`)
 )
 
-// detectOpenUIListState finds the primary list state variable and its current
-// items. If the list has not been mutated yet in state, it attempts to parse
-// the literal default array from src so existing items are never dropped.
-func detectOpenUIListState(src string, state map[string]any) (varName string, items []any, ok bool) {
-	if len(state) > 0 {
-		keys := slices.Sorted(maps.Keys(state))
-		fallback := ""
-		for _, k := range keys {
-			arr, isArr := state[k].([]any)
-			if !isArr {
-				continue
-			}
-			if len(arr) > 0 {
-				return k, arr, true
-			}
-			if fallback == "" {
-				fallback = k
-			}
+func openUIListNames(src string) (mutated, ordered []string) {
+	orderedSeen := map[string]bool{}
+	mutatedSeen := map[string]bool{}
+	addOrdered := func(name string) {
+		if name == "" || orderedSeen[name] {
+			return
 		}
-		if fallback != "" {
-			return fallback, state[fallback].([]any), true
+		orderedSeen[name] = true
+		ordered = append(ordered, name)
+	}
+	for _, m := range reOpenUIListMut.FindAllStringSubmatch(src, -1) {
+		name := m[1]
+		if name != "" && !mutatedSeen[name] {
+			mutatedSeen[name] = true
+			mutated = append(mutated, name)
 		}
+		addOrdered(name)
+	}
+	for _, m := range reOpenUIListEach.FindAllStringSubmatch(src, -1) {
+		addOrdered(m[1])
 	}
 	for _, m := range reOpenUIListDecl.FindAllStringSubmatch(src, -1) {
-		name, lit := m[1], strings.TrimSpace(m[2])
-		if lit == "[]" {
-			return name, []any{}, true
+		addOrdered(m[1])
+	}
+	return mutated, ordered
+}
+
+func openUIStateList(state map[string]any, name string) ([]any, bool) {
+	if arr, ok := state["$"+name].([]any); ok {
+		return arr, true
+	}
+	arr, ok := state[name].([]any)
+	return arr, ok
+}
+
+func openUISourceList(src, name string) ([]any, bool) {
+	for _, m := range reOpenUIListDecl.FindAllStringSubmatch(src, -1) {
+		if m[1] != name {
+			continue
 		}
-		if parsed, parsedOK := parseSimpleOpenUIArray(lit); parsedOK {
-			return name, parsed, true
+		lit := strings.TrimSpace(m[2])
+		if lit == "[]" {
+			return []any{}, true
+		}
+		if parsed, ok := parseSimpleOpenUIArray(lit); ok {
+			return parsed, true
+		}
+	}
+	return nil, false
+}
+
+func openUIListLooksObject(src, name string, items []any) bool {
+	if len(items) > 0 {
+		_, ok := items[0].(map[string]any)
+		return ok
+	}
+	parsed, ok := openUISourceList(src, name)
+	if !ok || len(parsed) == 0 {
+		return false
+	}
+	_, ok = parsed[0].(map[string]any)
+	return ok
+}
+
+// detectOpenUIListState finds the primary editable list variable and its
+// current items. If the list has not been mutated yet in state, it parses the
+// literal default array from src so existing items are never dropped.
+func detectOpenUIListState(src string, state map[string]any) (varName string, items []any, ok bool) {
+	mutated, ordered := openUIListNames(src)
+	for _, name := range mutated {
+		if arr, ok := openUIStateList(state, name); ok {
+			return name, arr, true
+		}
+		if arr, ok := openUISourceList(src, name); ok {
+			return name, arr, true
+		}
+	}
+	for _, wantObject := range []bool{true, false} {
+		for _, name := range ordered {
+			arr, ok := openUIStateList(state, name)
+			if ok && (!wantObject || openUIListLooksObject(src, name, arr)) {
+				return name, arr, true
+			}
+		}
+		seen := map[string]bool{}
+		for _, name := range ordered {
+			seen[name] = true
+		}
+		for _, k := range slices.Sorted(maps.Keys(state)) {
+			name := strings.TrimPrefix(k, "$")
+			if seen[name] {
+				continue
+			}
+			arr, ok := openUIStateList(state, name)
+			if !ok || (wantObject && !openUIListLooksObject(src, name, arr)) {
+				continue
+			}
+			return name, arr, true
+		}
+	}
+	for _, wantObject := range []bool{true, false} {
+		for _, name := range ordered {
+			arr, ok := openUISourceList(src, name)
+			if ok && (!wantObject || openUIListLooksObject(src, name, arr)) {
+				return name, arr, true
+			}
 		}
 	}
 	return "", nil, false

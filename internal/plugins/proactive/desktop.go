@@ -2,6 +2,7 @@ package proactive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -38,6 +39,7 @@ const (
 type deskWidget struct {
 	store.Widget
 	win        proactive.DesktopWindow
+	web        shell.WebView
 	app        *miniapp.App
 	host       *widgetHost
 	watchScope *kernel.Scope
@@ -86,6 +88,13 @@ func (p *Plugin) openDeskWidget(w store.Widget, fit bool) error {
 	}
 	d.win = win
 	win.OnMove(func() { p.deskMoved(d) })
+	if w.Format != "openui" {
+		d.web = win.Web()
+		if d.web == nil {
+			win.Close()
+			return errors.New("couldn't open the widget web view")
+		}
+	}
 	p.desk = append(p.desk, d)
 	if w.Format == "openui" {
 		d.host = p.newDeskHost(d)
@@ -93,7 +102,7 @@ func (p *Plugin) openDeskWidget(w store.Widget, fit bool) error {
 		d.app.SetProgram(w.Source, false)
 		p.startDeskWatcher(d)
 	} else {
-		win.Web().OnChange(func() { p.ctx.Post(func() { p.readDeskPage(d) }) })
+		d.web.OnChange(func() { p.ctx.Post(func() { p.readDeskPage(d) }) })
 		p.loadDeskPage(d)
 	}
 	if p.setDesk.Get() {
@@ -111,7 +120,7 @@ func (p *Plugin) startDeskWatcher(d *deskWidget) {
 		return
 	}
 	binding := widgetdata.Binding{Folder: d.Folder, DataFile: d.DataFile}
-	if fp, err := widgetdata.Fingerprint(binding); err == nil {
+	if fp, err := widgetdata.FingerprintCached(binding); err == nil {
 		d.watchFP = fp
 	}
 	scope := p.ctx.NewScope()
@@ -124,7 +133,7 @@ func (p *Plugin) startDeskWatcher(d *deskWidget) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				fp, err := widgetdata.Fingerprint(binding)
+				fp, err := widgetdata.FingerprintCached(binding)
 				if err != nil || fp == "" {
 					continue
 				}
@@ -149,10 +158,13 @@ func (p *Plugin) showDeskWidget(d *deskWidget) {
 }
 
 func (p *Plugin) loadDeskPage(d *deskWidget) {
+	if d.web == nil {
+		return
+	}
 	d.dark = p.isDark()
 	path, err := p.writeMagicInkFile("desktop-"+d.ID+".html", magicink.RenderWidget("", d.Source, d.dark, d.State))
 	if err == nil {
-		err = d.win.Web().LoadFile(path)
+		err = d.web.LoadFile(path)
 	}
 	if err != nil {
 		p.deskError("Couldn't show "+d.Title, err)
@@ -165,7 +177,10 @@ func (p *Plugin) readDeskPage(d *deskWidget) {
 	if !slices.Contains(p.desk, d) {
 		return
 	}
-	web := d.win.Web()
+	if d.web == nil {
+		return
+	}
+	web := d.web
 	kernel.Go(p.ctx, &d.stateTask, func(ctx context.Context) (widgetReport, error) {
 		return readWidgetReport(ctx, web)
 	}, func(r widgetReport, err error) {
@@ -312,9 +327,7 @@ func (p *Plugin) countWebViewWidgets() int {
 // that was opened for refining, which it replaces.
 func (p *Plugin) pinWidget(title, source, input, state, target string, web shell.WebView) {
 	if p.wbFormat == "openui" && p.wbApp != nil {
-		if latest := encodeWidgetState(p.wbApp.State()); latest != "" {
-			state = latest
-		}
+		state = encodeWidgetState(p.wbApp.State())
 		i := slices.IndexFunc(p.desk, func(d *deskWidget) bool { return d.ID == target })
 		if i < 0 && len(p.desk) >= maxDesktopWidgets {
 			p.host.Toast(ui.Toast{Title: "The desktop is full", Description: fmt.Sprintf("Remove one of its %d widgets first.", maxDesktopWidgets), Type: native.ToastError})
@@ -327,9 +340,7 @@ func (p *Plugin) pinWidget(title, source, input, state, target string, web shell
 			d := p.desk[i]
 			d.Title, d.Source, d.Format, d.fit = title, source, "openui", true
 			d.Folder, d.DataFile, d.Watch = folder, dataFile, watch
-			if state != "" {
-				d.State = state
-			}
+			d.State = state
 			if d.host == nil {
 				d.host = p.newDeskHost(d)
 			}
@@ -618,9 +629,9 @@ func (p *Plugin) deskView(c *ui.Context, d *deskWidget) {
 					}
 				})
 			})
-		} else if d.win != nil { // the first frame may come before the window is returned
+		} else if d.web != nil { // the first frame may come before the window is returned
 			c.Key("desk:web")
-			d.win.Web().Show(c).FillWidth().Grow(1).MinHeight(0)
+			d.web.Show(c).FillWidth().Grow(1).MinHeight(0)
 		}
 	})
 }

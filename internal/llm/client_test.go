@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEndpointNormalization(t *testing.T) {
@@ -118,6 +119,27 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 				t.Fatalf("Stream = %q, %v", out, err)
 			}
 		})
+	}
+}
+
+func TestTestConnectionHonorsContextDeadline(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-release
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := NewClient().TestConnection(ctx, srv.URL, "", "m"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("TestConnection error = %v, want deadline exceeded", err)
 	}
 }
 

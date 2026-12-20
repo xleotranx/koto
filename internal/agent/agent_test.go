@@ -3,11 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"koto/internal/llm"
 )
 
 func ssePayload(t *testing.T, v any) string {
@@ -75,6 +78,13 @@ func TestRunnerMultiTurnToolLoop(t *testing.T) {
 	}
 	if out.Calendar == nil || out.Calendar.Title != "Launch Sync" {
 		t.Fatalf("expected calendar draft, got %+v", out.Calendar)
+	}
+}
+
+func TestRunnerReportsMissingKeyAsLLMError(t *testing.T) {
+	_, err := NewRunner().Run(context.Background(), Request{BaseURL: "https://example.com/v1", UserText: "hi"})
+	if !errors.Is(err, llm.ErrMissingKey) {
+		t.Fatalf("missing key error = %v, want llm.ErrMissingKey", err)
 	}
 }
 

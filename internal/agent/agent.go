@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -107,7 +108,7 @@ func NewRunner() *Runner {
 func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	baseURL := normalizeBaseURL(req.BaseURL)
 	if strings.TrimSpace(req.APIKey) == "" && !llm.IsLocalURL(baseURL) {
-		return Outcome{}, errors.New("missing API key: configure one in Settings -> AI Provider or set OPENCODE_API_KEY")
+		return Outcome{}, fmt.Errorf("%w: configure one in Settings -> AI Provider or set OPENCODE_API_KEY", llm.ErrMissingKey)
 	}
 	modelID := strings.TrimSpace(req.Model)
 	if modelID == "" {

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"koto/internal/contract/proactive"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestMoveActionPersistsOrder(t *testing.T) {
@@ -60,6 +62,15 @@ func TestActionPickerOptionsDisambiguatesDuplicates(t *testing.T) {
 	}
 	if cur != "Summarize (2)" {
 		t.Fatalf("cur = %q, want Summarize (2)", cur)
+	}
+}
+
+func TestGeneralSettingsShowsAISuggestionSwitch(t *testing.T) {
+	r := newRig(t)
+	tt := ui.NewTester(r.settingsGeneralView, 680, 600)
+	tt.Frame()
+	if !tt.HasText("AI Smart Suggestion on select") {
+		t.Fatal("General settings does not show the AI Smart Suggestion switch")
 	}
 }
 

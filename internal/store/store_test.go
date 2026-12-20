@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -245,6 +246,41 @@ func TestWidgetV4MigrationAndFields(t *testing.T) {
 	}
 	if got[1].ID != "oui-1" || got[1].Format != "openui" || got[1].Folder != "/tmp/inbox" || got[1].DataFile != "/tmp/todo.md" || !got[1].Watch {
 		t.Fatalf("openui widget = %+v", got[1])
+	}
+}
+
+func TestHistoryPruneKeepsStarredAndThousandUnstarred(t *testing.T) {
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := range 1101 {
+		e := HistoryEntry{
+			ID:         fmt.Sprintf("h-%d", i),
+			CreatedAt:  int64(i + 1),
+			ActionID:   "rewrite",
+			ActionName: "Improve",
+			Starred:    i < 100,
+		}
+		if err := s.AddHistory(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.SearchHistory("", "", false, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starred, unstarred := 0, 0
+	for _, e := range all {
+		if e.Starred {
+			starred++
+		} else {
+			unstarred++
+		}
+	}
+	if starred != 100 || unstarred != 1000 || len(all) != 1100 {
+		t.Fatalf("history = %d rows (%d starred, %d unstarred), want 100 starred and 1000 unstarred", len(all), starred, unstarred)
 	}
 }
 

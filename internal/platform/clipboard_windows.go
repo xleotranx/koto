@@ -16,13 +16,13 @@ const (
 	cfUnicodeText      = 13
 	gmemMoveable       = 0x0002
 
-	inputKeyboard   = 1
-	keyEventFKeyUp  = 0x0002
-	vkShift         = 0x10
-	vkControl       = 0x11
-	vkMenu          = 0x12
-	vkC             = 0x43
-	vkX             = 0x58
+	inputKeyboard  = 1
+	keyEventFKeyUp = 0x0002
+	vkShift        = 0x10
+	vkControl      = 0x11
+	vkMenu         = 0x12
+	vkC            = 0x43
+	vkX            = 0x58
 )
 
 var clipboardCopying atomic.Bool
@@ -58,6 +58,16 @@ func openOwnedClipboard(owner uintptr) bool {
 		sleepHighRes(5 * time.Millisecond)
 	}
 	return false
+}
+
+func clipboardOwnerPID() uint32 {
+	owner, _, _ := procGetClipboardOwner.Call()
+	if owner == 0 {
+		return 0
+	}
+	var pid uint32
+	procGetWindowThreadProcessId.Call(owner, uintptr(unsafe.Pointer(&pid)))
+	return pid
 }
 
 // isHGlobalClipFormat reports whether format carries an HGLOBAL memory handle
@@ -254,6 +264,10 @@ func copyViaClipboard() string {
 		return ""
 	}
 
+	var targetPID uint32
+	if fg, _, _ := procGetForegroundWindow.Call(); fg != 0 {
+		procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&targetPID)))
+	}
 	sendCtrlC()
 
 	polls := [...]time.Duration{
@@ -276,20 +290,31 @@ func copyViaClipboard() string {
 		}
 	}
 
-	// A slow app may still answer late; restore the user's clipboard unless
-	// the user themselves pressed Ctrl+C or Ctrl+X.
-	go func(saved []savedClipFormat, before uint32) {
+	// A slow app may still answer late; restore the user's clipboard only when
+	// the change came from the app we asked to copy, and nobody copied again.
+	go func(saved []savedClipFormat, before, targetPID uint32) {
 		defer clipboardCopying.Store(false)
 		for range 100 {
 			time.Sleep(10 * time.Millisecond)
 			if clipSeqNum() == before {
 				continue
 			}
-			if !userIsCopying() {
-				restoreClipboard(saved)
+			seq := clipSeqNum()
+			if shouldRestoreLateClipboard(targetPID, clipboardOwnerPID(), userIsCopying()) {
+				time.Sleep(20 * time.Millisecond)
+				if clipSeqNum() == seq && !userIsCopying() {
+					restoreClipboard(saved)
+				}
 			}
 			break
 		}
-	}(saved, before)
+	}(saved, before, targetPID)
 	return ""
+}
+
+func shouldRestoreLateClipboard(targetPID, ownerPID uint32, userCopying bool) bool {
+	if userCopying || targetPID == 0 {
+		return false
+	}
+	return ownerPID == targetPID
 }

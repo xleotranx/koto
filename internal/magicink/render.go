@@ -82,7 +82,7 @@ const listEl = document.getElementById('list');
 const progEl = document.getElementById('progress');
 const copyBtn = document.getElementById('copyBtn');
 const ticked = JSON.parse(localStorage.getItem('ticked') || 'null');
-if (ticked) items.forEach(it => { it.checked = ticked.includes(it.text); });
+if (Array.isArray(ticked)) items.forEach((it, idx) => { it.checked = ticked.includes(idx) || ticked.includes(it.text); });
 function draw() {
   listEl.innerHTML = '';
   let done = 0;
@@ -93,7 +93,7 @@ function draw() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = !!it.checked;
-    cb.onchange = () => { items[idx].checked = cb.checked; localStorage.setItem('ticked', JSON.stringify(items.filter(it => it.checked).map(it => it.text))); draw(); };
+    cb.onchange = () => { items[idx].checked = cb.checked; localStorage.setItem('ticked', JSON.stringify(items.map((it, i) => it.checked ? i : -1).filter(i => i >= 0))); draw(); };
     const span = document.createElement('span');
     span.textContent = it.text;
     row.appendChild(cb);

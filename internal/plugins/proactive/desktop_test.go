@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"koto/internal/contract/proactive"
+	"koto/internal/store"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/xleotranx/wada-kit/contract/shell"
@@ -23,7 +24,12 @@ type fakeDeskWindow struct {
 	closed  bool
 }
 
-func (f *fakeDeskWindow) Web() shell.WebView                  { return f.web }
+func (f *fakeDeskWindow) Web() shell.WebView {
+	if f.web == nil {
+		return nil
+	}
+	return f.web
+}
 func (f *fakeDeskWindow) Bounds() proactive.DesktopBounds     { return f.bounds }
 func (f *fakeDeskWindow) SetBounds(b proactive.DesktopBounds) { f.bounds = b }
 func (f *fakeDeskWindow) OnMove(fn func())                    { f.moved = fn }
@@ -114,6 +120,22 @@ func TestPinnedWidgetKeepsItsStateAndPlace(t *testing.T) {
 	again := (*wins)[1]
 	if !again.visible || again.bounds != w.bounds || !strings.Contains(page(t, again), `{&#34;n&#34;:&#34;3&#34;}`) {
 		t.Fatalf("restored %+v", again)
+	}
+}
+
+func TestOpenDeskWidgetRejectsMissingWebView(t *testing.T) {
+	r := newRig(t)
+	var win *fakeDeskWindow
+	r.openDesk = func(_ string, b proactive.DesktopBounds, _ func(*ui.Context)) (proactive.DesktopWindow, error) {
+		win = &fakeDeskWindow{bounds: b}
+		return win, nil
+	}
+	err := r.openDeskWidget(store.Widget{
+		ID: "w-html", Title: "HTML", Format: "html", Source: "<b>hi</b>",
+		Bounds: proactive.DesktopBounds{W: 340, H: 240},
+	}, false)
+	if err == nil || len(r.desk) != 0 || win == nil || !win.closed {
+		t.Fatalf("err=%v desk=%d win=%+v", err, len(r.desk), win)
 	}
 }
 

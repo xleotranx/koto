@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"koto/internal/contract/proactive"
 
@@ -78,6 +80,7 @@ func stripHTMLText(body []byte, maxLen int) string {
 	i := 0
 	pendingSpace := false
 	inSkip := ""
+	noMoreGT := false
 	writeSpace := func() {
 		if out.Len() > 0 && out.Len() < maxLen {
 			pendingSpace = true
@@ -138,10 +141,11 @@ func stripHTMLText(body []byte, maxLen int) string {
 				}
 			}
 			end := -1
-			for k := j; k < n; k++ {
-				if body[k] == '>' {
-					end = k
-					break
+			if !noMoreGT {
+				if offset := bytes.IndexByte(body[j:], '>'); offset >= 0 {
+					end = j + offset
+				} else {
+					noMoreGT = true
 				}
 			}
 			if end >= 0 {
@@ -165,8 +169,19 @@ func stripHTMLText(body []byte, maxLen int) string {
 		out.WriteByte(b)
 		i++
 	}
+	truncated := i < n && out.Len() >= maxLen
 	res := out.String()
-	if i < n && len(res) >= maxLen {
+	if truncated {
+		for len(res) > 0 {
+			start := len(res) - 1
+			for start > 0 && !utf8.RuneStart(res[start]) {
+				start--
+			}
+			if utf8.ValidString(res[start:]) {
+				break
+			}
+			res = res[:start]
+		}
 		return res + "..."
 	}
 	return res

@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/xleotranx/hako/miniapp"
 	"github.com/xleotranx/hako/openui"
 )
 
@@ -35,6 +36,34 @@ func newOpenUIDeskRig(t *testing.T) (*rig, *[]*fakeDeskWindow) {
 	}
 	r.answer.Store(testOpenUIProgram)
 	return r, wins
+}
+
+func TestDetectOpenUIListStatePrefersEditedOrObjectList(t *testing.T) {
+	source := `root = App("Mix", [labels, tasks])
+$labels = ["bug", "idea"]
+$tasks = [{id: 1, title: "Buy milk", done: false}]
+labels = @Each($labels, "label", Text(label))
+tasks = @Each($tasks, "task", Row([Text(task.title), Button("Done", @Set($tasks, @Update($tasks, task.id, {done: true}))), Button("Delete", @Set($tasks, @Remove($tasks, task.id)))]))`
+	name, items, ok := detectOpenUIListState(source, map[string]any{
+		"$labels": []any{"bug", "idea"},
+		"$tasks":  []any{map[string]any{"id": float64(1), "title": "Buy milk", "done": false}},
+	})
+	if !ok || name != "tasks" || len(items) != 1 {
+		t.Fatalf("edited list = %q, %v, %v; want tasks", name, items, ok)
+	}
+	static := `root = App("Mix", [labels, tasks])
+$labels = ["bug", "idea"]
+$tasks = [{id: 1, title: "Buy milk", done: false}]
+labels = @Each($labels, "label", Text(label))
+tasks = @Each($tasks, "task", Text(task.title))`
+	name, _, ok = detectOpenUIListState(static, nil)
+	if !ok || name != "tasks" {
+		t.Fatalf("object default list = %q, %v; want tasks", name, ok)
+	}
+	name, items, ok = detectOpenUIListState(static, map[string]any{"$labels": []any{"bug"}, "$tasks": []any{}})
+	if !ok || name != "tasks" || len(items) != 0 {
+		t.Fatalf("empty edited list = %q, %v, %v; want empty tasks", name, items, ok)
+	}
 }
 
 func TestOpenUIWorkbenchPinRestoreAndRefine(t *testing.T) {
@@ -135,6 +164,54 @@ $n = 0`,
 		t.Fatalf("saved widgets = %+v, err = %v", saved, err)
 	}
 	r.h.Flush()
+}
+
+func TestOpenUIFollowupUsesBindingDrafts(t *testing.T) {
+	r, _ := newOpenUIDeskRig(t)
+	w := store.Widget{ID: "w-ref", Title: "Tasks", Source: testOpenUIProgram, Format: "openui", Bounds: proactive.DesktopBounds{W: 340, H: 240}}
+	if err := r.openDeskWidget(w, false); err != nil {
+		t.Fatal(err)
+	}
+	r.refineDeskWidget(r.desk[0])
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "tasks.csv")
+	if err := os.WriteFile(csvPath, []byte("text,done\nAlpha,false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.deskFolderDraft, r.deskFileDraft = dir, csvPath
+	r.answer.Store(testOpenUIPatch)
+	r.runWorkbenchFollowup("use the bound file")
+	r.h.Flush()
+	body, _ := r.lastBody.Load().(string)
+	if !strings.Contains(body, "file.read_table") {
+		t.Fatalf("follow-up prompt did not include the new bound-file tools: %s", body)
+	}
+}
+
+func TestPinOpenUIWidgetClearsResetState(t *testing.T) {
+	r, _ := newOpenUIDeskRig(t)
+	const source = `root = App("Counter", [Button("Reset", @Reset($n)), Text("Count " + $n)])
+$n = 0`
+	w := store.Widget{
+		ID: "counter", Title: "Counter", Format: "openui", Source: source,
+		State: `{"$n":1}`, Bounds: proactive.DesktopBounds{W: 340, H: 240},
+	}
+	if err := r.openDeskWidget(w, false); err != nil {
+		t.Fatal(err)
+	}
+	d := r.desk[0]
+	r.refineDeskWidget(d)
+	r.wbApp = miniapp.New(r.wbHost, nil)
+	r.wbApp.SetProgram(source, false)
+	r.wbState = d.State
+	r.pinWidget(d.Title, source, d.Input, r.wbState, d.ID, nil)
+	if d.State != "" {
+		t.Fatalf("updated widget kept reset state: %q", d.State)
+	}
+	saved, err := r.db.ListWidgets()
+	if err != nil || len(saved) != 1 || saved[0].State != "" {
+		t.Fatalf("saved widget = %+v, %v", saved, err)
+	}
 }
 
 func TestOpenUIFeedSelectionToWidget(t *testing.T) {
@@ -345,6 +422,35 @@ func TestDesktopWatcherArmsAndCleansUp(t *testing.T) {
 	r.h.Flush()
 	if d.watchScope != nil {
 		t.Fatal("watcher scope not disposed on remove")
+	}
+}
+
+func TestWidgetWriteTableRejectsMalformedRows(t *testing.T) {
+	r, _ := newOpenUIDeskRig(t)
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "tasks.csv")
+	const original = "text,done\nAlpha,false\n"
+	if err := os.WriteFile(csvPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := store.Widget{
+		ID: "w-write", Title: "Write", Source: testOpenUIProgram, Format: "openui",
+		DataFile: csvPath, Bounds: proactive.DesktopBounds{W: 340, H: 240},
+	}
+	if err := r.openDeskWidget(w, false); err != nil {
+		t.Fatal(err)
+	}
+	h := r.desk[0].host
+	for i, args := range []map[string]any{
+		{},
+		{"rows": "not an array"},
+		{"rows": []any{nil, map[string]any{"text": "Alpha", "done": false}}},
+	} {
+		h.Fetch(openui.Fetch{ID: uint64(i + 1), Tool: "file.write_table", Mutation: true, Args: args})
+		r.h.Flush()
+		if got, err := os.ReadFile(csvPath); err != nil || string(got) != original {
+			t.Fatalf("args %#v changed the file: %q, %v", args, got, err)
+		}
 	}
 }
 

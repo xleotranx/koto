@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFolderListSkipsHiddenDirsAndSymlinks(t *testing.T) {
@@ -153,6 +154,83 @@ func TestConcurrentWritesRejectStaleRevision(t *testing.T) {
 	}
 	if _, err := WriteTable(path, nil, nil, rev); !errors.Is(err, ErrConflict) {
 		t.Fatalf("write after deletion returned %v, want conflict", err)
+	}
+}
+
+func TestDelimitedRejectsRaggedAndDuplicateColumns(t *testing.T) {
+	dir := t.TempDir()
+	for name, input := range map[string]string{
+		"ragged.csv": "a,b\n1,2,3\n",
+		"dup.csv":    "a,a\n1,2\n",
+		"ragged.tsv": "a\tb\n1\t2\t3\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := ReadTable(path); err == nil {
+			t.Errorf("%s: ragged or duplicate columns were accepted", name)
+		}
+	}
+	path := filepath.Join(dir, "extra.csv")
+	if _, err := WriteTable(path, []map[string]any{{"a": "1", "b": "2"}}, []string{"a"}, ""); err == nil {
+		t.Fatal("WriteTable dropped a column not listed in headers")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("rejected write created a file")
+	}
+}
+
+func TestJSONRowsRejectNumbersThatWouldRound(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orders.json")
+	input := `[{"id":9007199254740993}]`
+	if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := ReadTable(path); err == nil {
+		t.Fatal("large integer was accepted and would be rounded")
+	}
+	if _, err := WriteTable(path, []map[string]any{{"id": 1}}, nil, HashBytes([]byte(input))); err == nil {
+		t.Fatal("WriteTable replaced a file with a number it cannot preserve")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != input {
+		t.Fatalf("file changed after rejected write: %q, %v", got, err)
+	}
+	okPath := filepath.Join(dir, "ok.json")
+	if err := os.WriteFile(okPath, []byte(`[{"price":0.1,"id":9007199254740992}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, _, err := ReadTable(okPath)
+	if err != nil || rows[0]["price"] != 0.1 {
+		t.Fatalf("exact numbers were rejected: %#v, %v", rows, err)
+	}
+}
+
+func TestFingerprintCachedSharesRecentResult(t *testing.T) {
+	oldTTL := fingerprintCacheTTL
+	fingerprintCacheTTL = 50 * time.Millisecond
+	defer func() { fingerprintCacheTTL = oldTTL }()
+	fingerprintCacheMu.Lock()
+	clear(fingerprintCache)
+	fingerprintCacheMu.Unlock()
+
+	dir := t.TempDir()
+	b := Binding{Folder: dir}
+	fp0, err := FingerprintCached(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(p, []byte("alpha"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fp, err := FingerprintCached(b); err != nil || fp != fp0 {
+		t.Fatalf("recent fingerprint was not reused: %q vs %q, %v", fp, fp0, err)
+	}
+	time.Sleep(70 * time.Millisecond)
+	if fp, err := FingerprintCached(b); err != nil || fp == fp0 {
+		t.Fatalf("fingerprint stayed stale after TTL: %q vs %q, %v", fp, fp0, err)
 	}
 }
 

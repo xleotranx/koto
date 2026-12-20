@@ -18,7 +18,7 @@ static void app_copies(void) {
 }
 
 static NSString *capture(double delay) {
-    return koto_copy_via_pasteboard(pb, ^{
+    return koto_copy_via_pasteboard(pb, 0, ^{
         copies++;
         if (delay == 0) {
             app_copies();

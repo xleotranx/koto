@@ -60,16 +60,18 @@ func (f *fakeBridge) StartMouseMonitor(onSelect func(pt platform.Point, upward b
 	f.onClickOutside = onClickOutside
 	return true
 }
-func (f *fakeBridge) StopMouseMonitor()                     {}
-func (f *fakeBridge) SetMouseMonitorEnabled(enabled bool)   { f.monitorEnabled = enabled }
-func (f *fakeBridge) SetIgnoredBundles(ids []string)        { f.ignoredBundles = append([]string(nil), ids...) }
-func (f *fakeBridge) SetOverlayVisible(visible bool)        { f.overlayVisible = visible }
-func (f *fakeBridge) CursorPos() platform.Point             { return platform.Point{X: 100, Y: 100} }
-func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool)     { f.onDesktop = d }
-func (f *fakeBridge) AccessibilityTrusted() bool            { f.axChecks++; return true }
-func (f *fakeBridge) RequestAccessibility()                 {}
-func (f *fakeBridge) ScreenCaptureTrusted() bool            { f.ocrChecks++; return true }
-func (f *fakeBridge) RequestScreenCapture()                 {}
+func (f *fakeBridge) StopMouseMonitor()                   {}
+func (f *fakeBridge) SetMouseMonitorEnabled(enabled bool) { f.monitorEnabled = enabled }
+func (f *fakeBridge) SetIgnoredBundles(ids []string) {
+	f.ignoredBundles = append([]string(nil), ids...)
+}
+func (f *fakeBridge) SetOverlayVisible(visible bool)    { f.overlayVisible = visible }
+func (f *fakeBridge) CursorPos() platform.Point         { return platform.Point{X: 100, Y: 100} }
+func (f *fakeBridge) SetDesktopLevel(_ uintptr, d bool) { f.onDesktop = d }
+func (f *fakeBridge) AccessibilityTrusted() bool        { f.axChecks++; return true }
+func (f *fakeBridge) RequestAccessibility()             {}
+func (f *fakeBridge) ScreenCaptureTrusted() bool        { f.ocrChecks++; return true }
+func (f *fakeBridge) RequestScreenCapture()             {}
 func (f *fakeBridge) ScanScreenOCR(string, string) (string, error) {
 	return "scanned text", nil
 }
@@ -191,7 +193,6 @@ func TestProactivePluginLifecycleAndFlows(t *testing.T) {
 		{"pill", inst.pillView, 200, 34},
 		{"dropdown", inst.dropdownView, 248, 300},
 		{"actions-settings", inst.settingsActionsView, 680, 600},
-		{"trigger-settings", inst.settingsTriggerView, 680, 500},
 		{"provider", inst.settingsProviderView, 680, 500},
 		{"general", inst.settingsGeneralView, 680, 500},
 	} {

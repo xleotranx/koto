@@ -39,6 +39,7 @@ linters:
           allow:
             - "$gostd"
             - "koto/internal/contract"
+            - "github.com/xleotranx/hako/llm"
         agent:
           files: ["**/internal/agent/**/*.go", "!$test"]
           list-mode: strict
