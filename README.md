@@ -16,11 +16,8 @@ macOS build is coming soon.
 
 This build is unsigned, so Windows SmartScreen may ask you to confirm it (`More info → Run anyway`).
 
-## Code signing policy
+## Policies
 
-Future releases are signed through [SignPath Foundation](https://signpath.org). Releases through 0.2.0 are unsigned.
-
-- [Code signing policy](https://xleotranx.github.io/koto/code-signing.html)
 - [Privacy policy](https://xleotranx.github.io/koto/privacy.html)
 
 ## What it does
