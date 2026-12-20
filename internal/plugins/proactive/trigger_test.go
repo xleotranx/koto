@@ -1,6 +1,7 @@
 package proactive
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 
@@ -62,6 +63,53 @@ func TestTriggerSelectionAndReplaceFlow(t *testing.T) {
 	}
 	if !r.host.Hidden {
 		t.Fatal("expected panel to hide after successful Replace")
+	}
+}
+
+func TestReplaceSurvivesPopupBlur(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows restores editor focus during asynchronous Replace")
+	}
+	for _, success := range []bool{true, false} {
+		r := newRig(t)
+		r.bridge.replaceOK = success
+		r.openPanelForSelection(proactive.SelectionContext{
+			Text: "draft", Writable: true, TargetID: 81, Source: "selection",
+		}, platform.Point{})
+		r.outputText = "revision"
+		r.replaceExternalSelection()
+		// SetForegroundWindow blurs the real popup before UIA validates the range.
+		r.onPanelHide()
+		if slices.Contains(r.bridge.releasedTargets, 81) {
+			t.Fatal("popup blur invalidated the in-flight paste")
+		}
+		r.h.Flush()
+		if r.selection.TargetID != 0 || !slices.Equal(r.bridge.releasedTargets, []uint64{81}) {
+			t.Fatalf("target cleanup after blur: %v", r.bridge.releasedTargets)
+		}
+		if (r.host.Copied == "revision") == success {
+			t.Fatalf("replace success=%v, copied=%q", success, r.host.Copied)
+		}
+	}
+}
+
+func TestReplaceBlurDoesNotReleaseNewSelection(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows replaces selections asynchronously")
+	}
+	r := newRig(t)
+	r.openPanelForSelection(proactive.SelectionContext{
+		Text: "draft", Writable: true, TargetID: 81, Source: "selection",
+	}, platform.Point{})
+	r.outputText = "revision"
+	r.replaceExternalSelection()
+	r.onPanelHide()
+	r.onMouseSelection(platform.Point{}, false, proactive.SelectionContext{
+		Text: "another draft", Writable: true, TargetID: 82, Source: "selection",
+	})
+	r.h.Flush()
+	if r.selection.TargetID != 82 || slices.Contains(r.bridge.releasedTargets, 82) || r.host.Copied != "" {
+		t.Fatal("late Replace completion affected a newer selection")
 	}
 }
 

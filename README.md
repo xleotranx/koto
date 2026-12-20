@@ -8,7 +8,7 @@ Koto is a native desktop utility that turns the text you select into action — 
 
 ## Download
 
-[Download Koto 0.2.0 for Windows](https://github.com/xleotranx/koto/releases/download/v0.2.0/koto-setup-0.2.0-amd64.exe) — Windows 10/11 (64-bit)
+[Download Koto 0.2.1 for Windows](https://github.com/xleotranx/koto/releases/download/v0.2.1/koto-setup-0.2.1-amd64.exe) — Windows 10/11 (64-bit)
 
 Bring your own AI key (OpenCode Go, OpenAI, OpenRouter, or a local Ollama model — auto-detected when no key is set). Your key stays in Windows Credential Manager. Deterministic actions and inline pill answers run locally.
 

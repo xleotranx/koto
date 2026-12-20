@@ -92,11 +92,18 @@ func (b *windowsBridge) replaceEditor(token uint64, hwnd uintptr, target automat
 	for _, delay := range []time.Duration{20, 40, 80, 160} {
 		sleepHighRes(delay * time.Millisecond)
 		after := readEditor(hwnd, true)
-		if after.id == target.id && after.pid == target.pid && normalizeLines(after.text) == normalizeLines(expected) {
+		if after.id == target.id && after.pid == target.pid && editorTextMatches(after.text, expected) {
 			return true
 		}
 	}
 	return false
+}
+
+// Chromium may protect a space at a rich-text boundary with NBSP after
+// paste. Accept this only for readback, never when authorizing a selection.
+func editorTextMatches(actual, expected string) bool {
+	normalize := func(text string) string { return strings.ReplaceAll(normalizeLines(text), "\u00a0", " ") }
+	return normalize(actual) == normalize(expected)
 }
 
 func normalizeLines(text string) string {

@@ -391,6 +391,12 @@ func (p *Plugin) dismissTrigger() {
 
 func (p *Plugin) onPanelHide() {
 	if p.panelOwnsSelection {
+		// Restoring the editor's focus hides the popup before the Windows
+		// worker can recheck the selection and paste. Defer only its release.
+		if p.replaceTarget != 0 && p.selection.TargetID == p.replaceTarget {
+			p.replaceHidden = true
+			return
+		}
 		p.endSelection()
 	}
 }

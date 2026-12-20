@@ -184,6 +184,8 @@ type Plugin struct {
 	decideTask         kernel.Task
 	captureTask        kernel.Task
 	replaceTask        kernel.Task
+	replaceTarget      uint64
+	replaceHidden      bool
 	dropAskDraft       string
 	panelOwnsSelection bool
 

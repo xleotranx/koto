@@ -427,11 +427,20 @@ func (p *Plugin) replaceExternalSelection() {
 		if p.replaceTask.Running() {
 			return
 		}
+		p.replaceTarget = id
 		kernel.Go(p.ctx, &p.replaceTask, func(context.Context) (bool, error) {
 			return bridge.ReplaceText(id, source, result, false), nil
 		}, func(ok bool, _ error) {
-			if p.selection.TargetID == id && p.inputText == source && p.outputText == result {
+			hidden := p.replaceHidden
+			p.replaceTarget, p.replaceHidden = 0, false
+			if p.selection.TargetID != id {
+				return
+			}
+			if p.inputText == source && p.outputText == result && (!hidden || !ok) {
 				p.finishExternalReplace(ok)
+			}
+			if hidden && p.selection.TargetID == id {
+				p.endSelection()
 			}
 		})
 		return

@@ -14,6 +14,15 @@ import (
 	"unsafe"
 )
 
+func TestRichTextPasteReadback(t *testing.T) {
+	if !editorTextMatches("Hi there,\r\nplease revise my\u00a0draft", "Hi there,\nplease revise my draft") {
+		t.Fatal("browser space normalization should not report a failed paste")
+	}
+	if editorTextMatches("please revise my draft", "please revise my other draft") {
+		t.Fatal("changed surrounding text must fail verification")
+	}
+}
+
 func TestEditorSnapshot(t *testing.T) {
 	text := "😀 hi hi!"
 	target := automationTarget{pid: 12, id: "editor", offset: len("😀 hi "), document: sha256.Sum256([]byte(text))}
