@@ -28,6 +28,12 @@ This build is unsigned, so Windows SmartScreen may ask you to confirm it (`More 
 
 Select text anywhere to summon Koto's floating pill, or press `Ctrl+Shift+K` (`⌘⇧K` on macOS). Press `Ctrl+Shift+O` to scan the screen with OCR.
 
+### Keep a task list offline
+
+Select text and choose **Pin as task** to create a desktop checklist. Choose **Add to Tasks** on later selections to add one item at a time. The checklist stays in Koto’s local database and works without a model or API key.
+
+For other supported list widgets, **Add to Widget** uses the configured model to extract items. If extraction fails, Koto leaves the widget unchanged. Widgets bound to files or folders are excluded from this menu.
+
 ## Build from source
 
 Requires Go 1.27+ and the project's `mygo` toolchain:

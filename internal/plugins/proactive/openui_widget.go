@@ -14,6 +14,7 @@ import (
 	"koto/internal/contract/proactive"
 	"koto/internal/llm"
 	"koto/internal/magicink"
+	"koto/internal/store"
 	"koto/internal/widgetdata"
 
 	"github.com/xleotranx/hako/builder"
@@ -321,10 +322,9 @@ func appendToListState(existing, additions []any) []any {
 		if m, ok := it.(map[string]any); ok {
 			cloned := maps.Clone(m)
 			if hasID {
-				if _, exists := cloned["id"]; !exists || cloned["id"] == nil {
-					maxID++
-					cloned["id"] = maxID
-				}
+				// Allocate IDs locally even if the model copied a sample ID.
+				maxID++
+				cloned["id"] = maxID
 			}
 			out = append(out, cloned)
 			continue
@@ -348,127 +348,135 @@ func numericID(v any) (int, bool) {
 	return 0, false
 }
 
-// feedSelectionToWidget incorporates newly selected text from any app into an
-// existing pinned OpenUI desktop widget. When a list state variable can be
-// detected, it tries a fast JSON state-append call first so d.Source stays
-// untouched; otherwise it falls back to builder.Build (openui.Merge).
+const taskActionID = "local-pin-task"
+
+const taskProgram = `root = App("Tasks", [add, list])
+$tasks = []
+$title = ""
+add = Form([Input("New task", $title, "What needs doing?", "text", {required: true})], "Add", @Action([@Set($tasks, @Append($tasks, {title: $title, done: false})), @Reset($title)]))
+list = @Count($tasks) > 0 ? Card(@Each($tasks, "task", Row([Column([Checkbox(task.title, task.done, @Set($tasks, @Update($tasks, task.id, {done: !task.done})))]), Button("Delete", @Set($tasks, @Remove($tasks, task.id)), "ghost", "Delete this task?")], "between"))) : Empty("No tasks", "Select text and choose Add to Tasks.")`
+
+func (p *Plugin) taskChoice() quickAction {
+	q := quickAction{ID: taskActionID, DeskWidgetID: taskActionID, Label: "Pin as task", Icon: "pin"}
+	for _, d := range p.desk {
+		if d.Source == taskProgram && d.Folder == "" && d.DataFile == "" {
+			q.Label = "Add to Tasks"
+			q.DeskWidgetID = d.ID
+			break
+		}
+	}
+	return q
+}
+
+func (p *Plugin) pinTaskChecklist(text string) {
+	if p.openDesk == nil || len(p.desk) >= maxDesktopWidgets {
+		p.deskError("Can't pin Tasks", errors.New("Make room on the desktop first."))
+		return
+	}
+	w := store.Widget{ID: fmt.Sprintf("w-%d", time.Now().UnixNano()), Title: "Tasks", Format: "openui", Source: taskProgram, Bounds: p.nextDeskPlace(),
+		State: encodeWidgetState(map[string]any{"$tasks": []any{map[string]any{"id": 1, "title": text, "done": false}}})}
+	if err := p.openDeskWidget(w, true); err != nil {
+		p.deskError("Couldn't pin Tasks", err)
+		return
+	}
+	d := p.desk[len(p.desk)-1]
+	if err := p.db.SaveWidget(w); err != nil {
+		p.removeDeskWidget(d)
+		p.deskError("Couldn't save Tasks", err)
+		return
+	}
+	p.setDeskVisible(true)
+	p.host.Toast(ui.Toast{Title: "Pinned Tasks", Type: native.ToastSuccess})
+}
+
+// A feed may change list data only. Program changes belong to explicit refinement.
 func (p *Plugin) feedSelectionToWidget(widgetID string, sel proactive.SelectionContext) {
+	text := strings.TrimSpace(sel.Text)
+	if text == "" {
+		return
+	}
+	if widgetID == taskActionID {
+		widgetID = p.taskChoice().DeskWidgetID
+		if widgetID == taskActionID {
+			p.pinTaskChecklist(text)
+			return
+		}
+	}
 	idx := slices.IndexFunc(p.desk, func(d *deskWidget) bool { return d.ID == widgetID })
 	if idx < 0 {
 		return
 	}
 	d := p.desk[idx]
-	if d.Format != "openui" || d.app == nil {
-		p.host.Toast(ui.Toast{Title: "Widget doesn't support live feeding", Description: "Only native Magic Ink widgets support Add to Widget.", Type: native.ToastInfo})
+	if d.app == nil || d.DataFile != "" || d.Folder != "" {
+		p.deskError("Can't add to "+d.Title, errors.New("Choose an unbound list widget."))
 		return
 	}
-	if strings.TrimSpace(p.effectiveAPIKey()) == "" && !llm.IsLocalURL(p.setBaseURL.Get()) {
+	if d.Source == taskProgram {
+		p.appendWidgetItems(d, "$tasks", nil, []any{map[string]any{"id": 1, "title": text, "done": false}})
+		return
+	}
+	name, existing, ok := detectOpenUIListState(d.Source, d.app.State())
+	if !ok {
+		p.deskError("Can't add to "+d.Title, errors.New("No editable list found."))
+		return
+	}
+	name = strings.TrimPrefix(name, "$")
+	baseURL, key := p.setBaseURL.Get(), p.effectiveAPIKey()
+	if key == "" && !llm.IsLocalURL(baseURL) {
 		p.openPanelForSelection(sel, p.triggerPt)
 		p.outputNeedsKey = true
 		p.outputErr = llm.ErrMissingKey.Error()
 		return
 	}
-
-	appLabel := strings.TrimSpace(sel.AppName)
-	if appLabel == "" {
-		appLabel = "another app"
-	}
-	state := d.app.State()
-	stateJSON := encodeWidgetState(state)
-	listVar, existingItems, canFastAppend := detectOpenUIListState(d.Source, state)
-
-	var change strings.Builder
-	fmt.Fprintf(&change, "Incorporate this newly selected text from %s into the existing app (append to its main list/table or update its data cleanly, keeping all existing items and controls intact):\n\n%s", appLabel, strings.TrimSpace(sel.Text))
-	if stateJSON != "" {
-		fmt.Fprintf(&change, "\n\nCurrent saved widget state (preserve existing records):\n%s", stateJSON)
-	}
-
-	binding := widgetdata.Binding{Folder: d.Folder, DataFile: d.DataFile}
-	b := p.hakoBuilder("")
-	sys := buildOpenUISystemPrompt(proactive.Action{Kind: proactive.ActionMagicInk, PresetID: "magic-widget"}, binding)
-	base := d.Source
-	origInput := d.Input
-	if strings.TrimSpace(origInput) == "" {
-		origInput = d.Title
-	}
-	client := p.llmClient
-	baseURL := p.setBaseURL.Get()
-	apiKey := p.effectiveAPIKey()
-	model := p.setModel.Get()
-	selText := strings.TrimSpace(sel.Text)
+	sample, _ := json.Marshal(existing[:min(2, len(existing))])
+	prompt := fmt.Sprintf("Extract items for list %q. Match this sample: %s. Return JSON only: {\"var\":%q,\"append\":[...]}", name, sample, name)
+	client, model, source := p.llmClient, p.setModel.Get(), d.Source
 	p.host.Toast(ui.Toast{Title: "Adding to " + d.Title + "…", Type: native.ToastInfo})
-
-	type feedResult struct {
-		src       string
-		appendVar string
-		append    []any
-		fast      bool
-	}
-
-	if d.host == nil {
-		d.host = p.newDeskHost(d)
-	}
-	kernel.Go(d.host.scope, new(kernel.Task), func(ctx context.Context) (feedResult, error) {
-		if canFastAppend {
-			sample := existingItems
-			if len(sample) > 2 {
-				sample = sample[:2]
-			}
-			sampleJSON, _ := json.Marshal(sample)
-			fastPrompt := fmt.Sprintf("You extract new item(s) from selected text to append to an existing app list.\nTarget variable: %q\nExisting item shape sample: %s\nReturn JSON ONLY matching the item shape: {\"var\":%q,\"append\":[...]}", listVar, string(sampleJSON), listVar)
-			raw, _, err := client.Stream(ctx, llm.Request{
-				BaseURL:   baseURL,
-				APIKey:    apiKey,
-				Model:     model,
-				MaxTokens: 512,
-				Messages: []llm.Message{
-					{Role: "system", Content: fastPrompt},
-					{Role: "user", Content: fmt.Sprintf("Source app: %s\n\n%s", appLabel, selText)},
-				},
-			}, nil)
-			if err == nil {
-				if v, items, ok := parseFeedAppend(raw); ok {
-					return feedResult{appendVar: v, append: items, fast: true}, nil
-				}
-			}
+	kernel.Go(d.host.scope, new(kernel.Task), func(ctx context.Context) ([]any, error) {
+		raw, _, err := client.Stream(ctx, llm.Request{BaseURL: baseURL, APIKey: key, Model: model, MaxTokens: 512, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: text}}}, nil)
+		if err != nil {
+			return nil, err
 		}
-		src, err := b.Build(ctx, builder.Job{
-			Request: origInput,
-			Base:    base,
-			Change:  change.String(),
-			System:  sys,
-		})
-		return feedResult{src: src}, err
-	}, func(res feedResult, err error) {
+		target, items, valid := parseFeedAppend(raw)
+		if !valid || target != name {
+			return nil, errors.New("Unexpected list response. The widget was left unchanged.")
+		}
+		return items, nil
+	}, func(items []any, err error) {
+		if !slices.Contains(p.desk, d) || d.app == nil {
+			return
+		}
 		if err != nil {
 			p.deskError("Couldn't update "+d.Title, err)
 			return
 		}
-		if !slices.Contains(p.desk, d) || d.app == nil {
+		if source != d.Source || d.DataFile != "" || d.Folder != "" {
+			p.deskError("Widget changed", errors.New("Try adding the selection again."))
 			return
 		}
-		if res.fast {
-			merged := maps.Clone(d.app.State())
-			if merged == nil {
-				merged = map[string]any{}
-			}
-			baseItems := existingItems
-			if cur, ok := merged[res.appendVar].([]any); ok {
-				baseItems = cur
-			}
-			merged[res.appendVar] = appendToListState(baseItems, res.append)
-			d.app = miniapp.New(d.host, merged)
-			d.app.SetProgram(d.Source, false)
-			d.State = encodeWidgetState(merged)
-		} else {
-			d.Source = res.src
-			d.app.SetProgram(res.src, false)
-			d.State = encodeWidgetState(d.app.State())
-		}
-		p.saveDeskWidget(d)
-		if d.win != nil {
-			d.win.Invalidate()
-		}
-		p.host.Toast(ui.Toast{Title: "Added to " + d.Title, Type: native.ToastSuccess})
+		p.appendWidgetItems(d, "$"+name, existing, items)
 	})
+}
+
+func (p *Plugin) appendWidgetItems(d *deskWidget, key string, initial, items []any) {
+	state := maps.Clone(d.app.State())
+	if state == nil {
+		state = make(map[string]any)
+	}
+	if current, ok := state[key].([]any); ok {
+		initial = current
+	}
+	state[key] = appendToListState(initial, items)
+	w := d.Widget
+	w.State = encodeWidgetState(state)
+	if err := p.db.SaveWidget(w); err != nil {
+		p.deskError("Couldn't save "+d.Title, err)
+		return
+	}
+	d.State = w.State
+	d.stateDirty = false
+	d.app = miniapp.New(d.host, state)
+	d.app.SetProgram(d.Source, false)
+	d.win.Invalidate()
+	p.host.Toast(ui.Toast{Title: "Added to " + d.Title, Type: native.ToastSuccess})
 }

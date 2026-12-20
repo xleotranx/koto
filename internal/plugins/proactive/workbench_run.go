@@ -34,9 +34,16 @@ func (p *Plugin) setSourceForSelection(sel proactive.SelectionContext) {
 	p.selection = sel
 }
 
+func (p *Plugin) workbenchSelection() proactive.SelectionContext {
+	if p.selection.Text == p.inputText {
+		return p.selection
+	}
+	return proactive.SelectionContext{Text: p.inputText, Source: "canvas"}
+}
+
 func (p *Plugin) runQuickAction(qa quickAction) {
 	if qa.DeskWidgetID != "" {
-		p.feedSelectionToWidget(qa.DeskWidgetID, p.selection)
+		p.feedSelectionToWidget(qa.DeskWidgetID, p.workbenchSelection())
 		return
 	}
 	if qa.Suggestion != nil {
@@ -68,11 +75,7 @@ func (p *Plugin) runWorkbenchCurrent() {
 		return
 	}
 	p.refreshWorkbenchSuggestions()
-	sel := p.selection
-	if sel.Text != p.inputText {
-		sel = proactive.SelectionContext{Text: p.inputText, Source: "canvas"}
-	}
-	p.runQuickAction(p.resolveInstantAction(sel, p.suggestions))
+	p.runQuickAction(p.resolveInstantAction(p.workbenchSelection(), p.suggestions))
 }
 
 func (p *Plugin) runWorkbenchSuggestion(s proactive.Suggestion) {

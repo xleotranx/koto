@@ -153,15 +153,84 @@ func TestOpenUIFeedSelectionToWidget(t *testing.T) {
 		t.Fatalf("dropdown missing Add to Tasks: %+v", items)
 	}
 
-	r.answer.Store(`$tasks = [{id: 1, title: "Buy milk", done: false}, {id: 2, title: "ship release", done: false}]`)
+	before := r.desk[0].Widget
+	r.answer.Store(`{"var":"other","append":["wrong list"]}`)
 	r.feedSelectionToWidget(r.desk[0].ID, sel)
 	r.h.Flush()
 
-	if !strings.Contains(r.desk[0].Source, "ship release") {
-		t.Fatalf("widget source not updated: %q", r.desk[0].Source)
+	if r.desk[0].Source != before.Source || r.desk[0].State != before.State || slices.Contains(r.host.Toasts, "Added to Tasks") {
+		t.Fatal("unexpected model target must leave widget unchanged")
 	}
-	if !slices.Contains(r.host.Toasts, "Added to Tasks") {
-		t.Fatalf("missing success toast: %q", r.host.Toasts)
+}
+
+func TestWidgetDropdownSkipsNonListsBeforeLimit(t *testing.T) {
+	r, _ := newOpenUIDeskRig(t)
+	for _, id := range []string{"a", "b", "c", "list"} {
+		src := `root = App("Info", [Text("Hello")])`
+		if id == "list" {
+			src = testOpenUIProgram
+		}
+		if err := r.openDeskWidget(store.Widget{ID: id, Format: "openui", Source: src}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	for _, q := range r.buildDropdownItems(nil, taskActionID, "") {
+		if q.DeskWidgetID != "" {
+			ids = append(ids, q.DeskWidgetID)
+		}
+	}
+	if !slices.Equal(ids, []string{"list"}) {
+		t.Fatalf("widget targets = %v, want only list", ids)
+	}
+}
+
+func TestCanvasTaskUsesCurrentText(t *testing.T) {
+	r, _ := newOpenUIDeskRig(t)
+	r.setSource("Typed task")
+	r.runPickerChoice(r.taskChoice())
+	r.setSourceForSelection(proactive.SelectionContext{Text: "Old selection"})
+	r.inputText = "Edited task"
+	r.runPickerChoice(r.taskChoice())
+	if len(r.desk) != 1 {
+		t.Fatalf("got %d widgets, want one", len(r.desk))
+	}
+	state := r.desk[0].State
+	if !strings.Contains(state, "Typed task") || !strings.Contains(state, "Edited task") || strings.Contains(state, "Old selection") {
+		t.Fatalf("unexpected tasks: %s", state)
+	}
+}
+
+func TestOfflineTasks(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+	r, _ := newOpenUIDeskRig(t)
+	r.apiKey = ""
+	_ = r.setBaseURL.Set("https://example.com")
+	for _, text := range []string{"Pay rent", "Call Sam", "Write $tasks = []"} {
+		sel := proactive.SelectionContext{Text: text}
+		q := r.resolveInstantAction(sel, nil)
+		if q.ID != taskActionID {
+			t.Fatalf("unexpected action %+v", q)
+		}
+		r.setSourceForSelection(sel)
+		r.runQuickAction(q)
+		r.h.Flush()
+	}
+	if len(r.desk) != 1 {
+		t.Fatalf("widgets %d", len(r.desk))
+	}
+	d := r.desk[0]
+	if d.app.Empty() || len(d.app.Problems()) != 0 {
+		t.Fatalf("template: %v", d.app.Problems())
+	}
+	rows, err := r.db.ListWidgets()
+	if err != nil || len(rows) != 1 || rows[0].Source != taskProgram || !strings.Contains(rows[0].State, `"id":3`) || !strings.Contains(rows[0].State, "Pay rent") || !strings.Contains(rows[0].State, "Write $tasks") {
+		t.Fatalf("saved %+v %v", rows, err)
+	}
+	r.closeDesktop()
+	r.restoreDesktop()
+	if len(r.desk) != 1 || !strings.Contains(encodeWidgetState(r.desk[0].app.State()), "Call Sam") {
+		t.Fatal("missing restored task")
 	}
 }
 

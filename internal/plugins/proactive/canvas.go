@@ -264,11 +264,7 @@ func (p *Plugin) stripView(c *ui.Context) {
 func (p *Plugin) sourceView(c *ui.Context, pal native.Palette) {
 	text, setSource := &p.inputText, p.setSource
 	hasText := strings.TrimSpace(*text) != ""
-	sel := p.selection
-	if sel.Text != *text {
-		sel = proactive.SelectionContext{Text: *text, Source: "canvas"}
-	}
-	items := p.pickerActions(sel, p.suggestions, p.instruction)
+	items := p.pickerActions(p.workbenchSelection(), p.suggestions, p.instruction)
 	if p.pickerIdx >= len(items) {
 		p.pickerIdx = max(0, len(items)-1)
 	}

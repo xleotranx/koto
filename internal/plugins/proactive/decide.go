@@ -137,6 +137,10 @@ func (p *Plugin) resolveInstantAction(sel proactive.SelectionContext, sugs []pro
 		}
 	}
 
+	if p.openDesk != nil && p.effectiveAPIKey() == "" && !llm.IsLocalURL(p.setBaseURL.Get()) &&
+		(defID == "rewrite" || defID == "translate") {
+		return p.taskChoice()
+	}
 	if act, ok := p.findAction(defID); ok {
 		return actionToQuickAction(act, false)
 	}
@@ -189,9 +193,15 @@ func (p *Plugin) buildDropdownItems(sugs []proactive.Suggestion, primaryID, aiPi
 		seen[a.ID] = true
 	}
 
+	if p.openDesk != nil && primaryID != taskActionID {
+		items = append(items, p.taskChoice())
+	}
 	added := 0
 	for _, d := range p.desk {
-		if d.Format != "openui" || d.app == nil {
+		if d.Format != "openui" || d.app == nil || d.Source == taskProgram || d.DataFile != "" || d.Folder != "" {
+			continue
+		}
+		if _, _, ok := detectOpenUIListState(d.Source, d.app.State()); !ok {
 			continue
 		}
 		items = append(items, quickAction{
