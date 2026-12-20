@@ -28,6 +28,12 @@ This build is unsigned, so Windows SmartScreen may ask you to confirm it (`More 
 
 Select text anywhere to summon Koto's floating pill, or press `Ctrl+Shift+K` (`⌘⇧K` on macOS). Press `Ctrl+Shift+O` to scan the screen with OCR.
 
+### Replace a selection in a Windows editor
+
+Select part of a draft, choose **Rewrite**, review the result, and click **Replace**. Koto supports native Windows text fields and browser or chat editors that expose an editable selection through Windows UI Automation. Leave the selection in place while reviewing the result.
+
+For UI Automation editors, Koto returns focus to the editor, checks the selection and surrounding text, and pastes the replacement as plain text. If the editor does not expose a writable selection, use **Copy** and paste manually. If Koto cannot confirm a replacement, check the draft before pasting again.
+
 ### Keep a task list offline
 
 Select text and choose **Pin as task** to create a desktop checklist. Choose **Add to Tasks** on later selections to add one item at a time. The checklist stays in Koto’s local database and works without a model or API key.

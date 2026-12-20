@@ -370,7 +370,7 @@ func (p *Plugin) taskChoice() quickAction {
 
 func (p *Plugin) pinTaskChecklist(text string) {
 	if p.openDesk == nil || len(p.desk) >= maxDesktopWidgets {
-		p.deskError("Can't pin Tasks", errors.New("Make room on the desktop first."))
+		p.deskError("Can't pin Tasks", errors.New("make room on the desktop first"))
 		return
 	}
 	w := store.Widget{ID: fmt.Sprintf("w-%d", time.Now().UnixNano()), Title: "Tasks", Format: "openui", Source: taskProgram, Bounds: p.nextDeskPlace(),
@@ -408,7 +408,7 @@ func (p *Plugin) feedSelectionToWidget(widgetID string, sel proactive.SelectionC
 	}
 	d := p.desk[idx]
 	if d.app == nil || d.DataFile != "" || d.Folder != "" {
-		p.deskError("Can't add to "+d.Title, errors.New("Choose an unbound list widget."))
+		p.deskError("Can't add to "+d.Title, errors.New("choose an unbound list widget"))
 		return
 	}
 	if d.Source == taskProgram {
@@ -417,7 +417,7 @@ func (p *Plugin) feedSelectionToWidget(widgetID string, sel proactive.SelectionC
 	}
 	name, existing, ok := detectOpenUIListState(d.Source, d.app.State())
 	if !ok {
-		p.deskError("Can't add to "+d.Title, errors.New("No editable list found."))
+		p.deskError("Can't add to "+d.Title, errors.New("no editable list found"))
 		return
 	}
 	name = strings.TrimPrefix(name, "$")
@@ -439,7 +439,7 @@ func (p *Plugin) feedSelectionToWidget(widgetID string, sel proactive.SelectionC
 		}
 		target, items, valid := parseFeedAppend(raw)
 		if !valid || target != name {
-			return nil, errors.New("Unexpected list response. The widget was left unchanged.")
+			return nil, errors.New("unexpected list response, widget left unchanged")
 		}
 		return items, nil
 	}, func(items []any, err error) {
@@ -451,7 +451,7 @@ func (p *Plugin) feedSelectionToWidget(widgetID string, sel proactive.SelectionC
 			return
 		}
 		if source != d.Source || d.DataFile != "" || d.Folder != "" {
-			p.deskError("Widget changed", errors.New("Try adding the selection again."))
+			p.deskError("Widget changed", errors.New("try adding the selection again"))
 			return
 		}
 		p.appendWidgetItems(d, "$"+name, existing, items)

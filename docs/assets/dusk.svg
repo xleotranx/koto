@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#f9b184"/><stop offset=".48" stop-color="#ffe3ae"/><stop offset="1" stop-color="#fa9868"/>
+    </linearGradient>
+    <filter id="grain"><feTurbulence baseFrequency=".6" numOctaves="3" stitchTiles="stitch"/></filter>
+    <path id="pine" d="M0 0l-4 13 2-1-6 11 4-1-7 12 6-2-9 14 12-3v9h4v-9l12 3-9-14 6 2-7-12 4 1-6-11 2 1Z"/>
+    <g id="grove">
+      <use href="#pine" transform="translate(0 0) scale(0.60)"/>
+      <use href="#pine" transform="translate(9 2) scale(0.87)"/>
+      <use href="#pine" transform="translate(18 -2) scale(0.95)"/>
+      <use href="#pine" transform="translate(27 5) scale(0.78)"/>
+      <use href="#pine" transform="translate(36 -4) scale(0.49)"/>
+      <use href="#pine" transform="translate(45 8) scale(0.27)"/>
+      <use href="#pine" transform="translate(54 -6) scale(0.29)"/>
+      <use href="#pine" transform="translate(63 10) scale(0.53)"/>
+      <use href="#pine" transform="translate(72 -7) scale(0.81)"/>
+      <use href="#pine" transform="translate(81 12) scale(0.95)"/>
+      <use href="#pine" transform="translate(90 -7) scale(0.84)"/>
+      <use href="#pine" transform="translate(99 13) scale(0.56)"/>
+      <use href="#pine" transform="translate(108 -7) scale(0.31)"/>
+      <use href="#pine" transform="translate(117 13) scale(0.26)"/>
+      <use href="#pine" transform="translate(126 -5) scale(0.46)"/>
+      <use href="#pine" transform="translate(135 13) scale(0.75)"/>
+      <use href="#pine" transform="translate(144 -3) scale(0.94)"/>
+      <use href="#pine" transform="translate(153 11) scale(0.89)"/>
+      <use href="#pine" transform="translate(162 -1) scale(0.63)"/>
+      <use href="#pine" transform="translate(171 10) scale(0.36)"/>
+      <use href="#pine" transform="translate(180 3) scale(0.25)"/>
+      <use href="#pine" transform="translate(189 8) scale(0.39)"/>
+      <use href="#pine" transform="translate(198 6) scale(0.68)"/>
+      <use href="#pine" transform="translate(207 5) scale(0.91)"/>
+      <use href="#pine" transform="translate(216 9) scale(0.92)"/>
+      <use href="#pine" transform="translate(225 3) scale(0.71)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v480H0z"/>
+  <circle fill="#fff4cc" cx="512" cy="87" r="56"/>
+  <path stroke="#854534" fill="none" stroke-width="2" d="M82 61q8-2 14 4 4-8 13-9m9-16q6 0 10 4 2-6 9-7m-6 28q5 0 8 3 2-4 7-5"/>
+  <path fill="#efa070" d="M0 156l60 30 71-46 173 89 167-57 58 19 111-76v365H0z"/>
+  <path fill="#dc7753" d="M0 183l123 70 52-18 135 88 200-112 23 10 107-61v320H0z"/>
+  <path fill="#b54d38" d="M0 243q180 16 360 139L640 213v267H0z"/>
+  <g fill="#843830">
+    <use href="#grove" transform="translate(-10 254) rotate(22)"/>
+    <use href="#grove" transform="translate(441 344) rotate(-27)"/>
+    <path d="M0 268Q332 443 640 259v221H0z"/>
+  </g>
+  <g fill="#49242a">
+    <use href="#grove" transform="translate(-12 300) rotate(24) scale(1.6)"/>
+    <use href="#grove" transform="translate(345 439) rotate(-26) scale(1.6)"/>
+    <path d="M0 332q320 185 640-16v164H0z"/>
+  </g>
+  <path filter="url(#grain)" opacity=".17" d="M0 0h640v480H0z"/>
+</svg>

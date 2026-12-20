@@ -467,7 +467,7 @@ func markdownRow(row map[string]any) (text string, mark byte, err error) {
 		text = strings.TrimSpace(fmt.Sprint(v))
 	}
 	if strings.ContainsAny(text, "\r\n") {
-		return "", 0, errors.New("Markdown task text must fit on one line")
+		return "", 0, errors.New("task text must fit on one line in Markdown")
 	}
 	mark = ' '
 	switch v := row["done"].(type) {

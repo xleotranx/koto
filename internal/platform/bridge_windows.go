@@ -242,6 +242,7 @@ type windowsBridge struct {
 
 	focusMu    sync.Mutex
 	targetHwnd uintptr
+	automation automationTarget
 	targetID   uint64
 	selStart   uint32
 	innerStart int // UTF-16 offset within original
@@ -566,7 +567,7 @@ func replaceUTF16Inner(original string, innerStart, innerEnd int, replacement st
 	return string(utf16.Decode(out)), true
 }
 
-func (b *windowsBridge) rememberTarget(hwnd uintptr, units []uint16, start, end uint32, source string, editable bool) uint64 {
+func (b *windowsBridge) rememberSelection(hwnd uintptr, units []uint16, start, end uint32, source string, editable bool, target automationTarget) uint64 {
 	if !editable || int(end) > len(units) || end <= start {
 		return 0
 	}
@@ -577,6 +578,7 @@ func (b *windowsBridge) rememberTarget(hwnd uintptr, units []uint16, start, end 
 	}
 	b.focusMu.Lock()
 	b.targetHwnd = hwnd
+	b.automation = target
 	b.selStart = start
 	b.innerStart = innerStart
 	b.innerEnd = innerEnd
@@ -600,7 +602,7 @@ func (b *windowsBridge) tryFocusedEditSelection(fgThread uint32, fgHwnd uintptr)
 	if !ok {
 		return "", 0
 	}
-	return trimmed, b.rememberTarget(focusHwnd, units, start, end, trimmed, editable)
+	return trimmed, b.rememberSelection(focusHwnd, units, start, end, trimmed, editable, automationTarget{})
 }
 
 func (b *windowsBridge) captureSelectionInternal(allowClipboardFallback, skipIgnored bool) CapturedSelection {
@@ -621,7 +623,17 @@ func (b *windowsBridge) captureSelectionInternal(allowClipboardFallback, skipIgn
 
 	text, target := b.tryFocusedEditSelection(uint32(tid), fg)
 	if text == "" && allowClipboardFallback {
-		text = copyViaClipboard()
+		editor := readEditor(fg, false)
+		if current, _, _ := procGetForegroundWindow.Call(); current != fg || editor.password {
+			return CapturedSelection{}
+		}
+		if editor.id != "" {
+			text = strings.TrimSpace(editor.selected)
+			units := utf16.Encode([]rune(editor.selected))
+			target = b.rememberSelection(fg, units, 0, uint32(len(units)), text, true, editor.automationTarget)
+		} else {
+			text = copyViaClipboard()
+		}
 	}
 	return CapturedSelection{
 		Text:     text,
@@ -643,6 +655,7 @@ func (b *windowsBridge) ReleaseTarget(targetID uint64) {
 	b.focusMu.Lock()
 	if targetID == b.targetID {
 		b.targetHwnd = 0
+		b.automation = automationTarget{}
 		b.original = ""
 		b.applied = ""
 		b.targetID++
@@ -655,11 +668,17 @@ func (b *windowsBridge) ReplaceText(targetID uint64, source, result string, undo
 		return false
 	}
 	b.focusMu.Lock()
-	defer b.focusMu.Unlock()
-
 	if targetID != b.targetID || b.targetHwnd == 0 || undo != (b.applied != "") {
+		b.focusMu.Unlock()
 		return false
 	}
+	if b.automation.id != "" {
+		hwnd, target, original := b.targetHwnd, b.automation, b.original
+		replacement, ok := replaceUTF16Inner(original, b.innerStart, b.innerEnd, result)
+		b.focusMu.Unlock()
+		return !undo && ok && strings.TrimSpace(original) == source && b.replaceEditor(targetID, hwnd, target, original, replacement)
+	}
+	defer b.focusMu.Unlock()
 	if r, _, _ := procIsWindow.Call(b.targetHwnd); r == 0 || !isEditableWin32Control(b.targetHwnd) {
 		return false
 	}

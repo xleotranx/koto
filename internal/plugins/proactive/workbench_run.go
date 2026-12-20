@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -419,7 +420,27 @@ func (p *Plugin) replaceExternalSelection() {
 	if !p.hasExternalReplaceTarget() || strings.TrimSpace(p.outputText) == "" {
 		return
 	}
-	if p.bridge.ReplaceText(p.selection.TargetID, p.selection.Text, p.outputText, false) {
+	bridge, id, source, result := p.bridge, p.selection.TargetID, p.selection.Text, p.outputText
+	if runtime.GOOS == "windows" {
+		// UI Automation calls into the editor's process. Keep the UI thread
+		// pumping messages while the provider restores focus and handles paste.
+		if p.replaceTask.Running() {
+			return
+		}
+		kernel.Go(p.ctx, &p.replaceTask, func(context.Context) (bool, error) {
+			return bridge.ReplaceText(id, source, result, false), nil
+		}, func(ok bool, _ error) {
+			if p.selection.TargetID == id && p.inputText == source && p.outputText == result {
+				p.finishExternalReplace(ok)
+			}
+		})
+		return
+	}
+	p.finishExternalReplace(bridge.ReplaceText(id, source, result, false))
+}
+
+func (p *Plugin) finishExternalReplace(ok bool) {
+	if ok {
 		p.host.SetHidden(true)
 		return
 	}

@@ -47,8 +47,12 @@ type inputEvent struct {
 }
 
 func openClipboardWithRetry() bool {
+	return openOwnedClipboard(0)
+}
+
+func openOwnedClipboard(owner uintptr) bool {
 	for range 20 {
-		if r, _, _ := procOpenClipboard.Call(0); r != 0 {
+		if r, _, _ := procOpenClipboard.Call(owner); r != 0 {
 			return true
 		}
 		sleepHighRes(5 * time.Millisecond)
@@ -147,6 +151,10 @@ func restoreClipboard(saved []savedClipFormat) {
 		return
 	}
 	defer procCloseClipboard.Call()
+	restoreOpenClipboard(saved)
+}
+
+func restoreOpenClipboard(saved []savedClipFormat) {
 	procEmptyClipboard.Call()
 	for _, item := range saved {
 		if len(item.data) == 0 {

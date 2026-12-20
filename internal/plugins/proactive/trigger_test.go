@@ -56,6 +56,7 @@ func TestTriggerSelectionAndReplaceFlow(t *testing.T) {
 
 	// 4. Replace applies via bridge.ReplaceText and hides panel
 	r.replaceExternalSelection()
+	r.h.Flush()
 	if r.bridge.replacedTarget != 77 || r.bridge.replacedText != "out1" {
 		t.Fatalf("ReplaceText got target=%d text=%q", r.bridge.replacedTarget, r.bridge.replacedText)
 	}
@@ -165,6 +166,7 @@ func TestTriggerFromShortcutAndReplaceFallback(t *testing.T) {
 	r.h.Flush()
 	r.bridge.replaceOK = false
 	r.replaceExternalSelection()
+	r.h.Flush()
 	if r.host.Copied != "out1" {
 		t.Fatalf("fallback Copied = %q, want out1", r.host.Copied)
 	}

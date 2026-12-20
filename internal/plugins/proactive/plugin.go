@@ -183,6 +183,7 @@ type Plugin struct {
 	aiPickID           string
 	decideTask         kernel.Task
 	captureTask        kernel.Task
+	replaceTask        kernel.Task
 	dropAskDraft       string
 	panelOwnsSelection bool
 
@@ -471,7 +472,7 @@ func (p *Plugin) loadSecretKeyAsync() {
 
 func (p *Plugin) saveSecretKey(key string) error {
 	if envAPIKey() != "" {
-		return errors.New("Update OPENCODE_API_KEY and restart Koto to change the active key")
+		return errors.New("update OPENCODE_API_KEY and restart Koto to change the active key")
 	}
 	key = strings.TrimSpace(key)
 	if p.headless || !mygo.App.IsReady() {
@@ -698,6 +699,8 @@ func (p *Plugin) confirmWorkbenchCalendar() {
 			return
 		}
 		switch result {
+		case platform.CalendarPending:
+			return
 		case platform.CalendarAdded:
 			p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
 		case platform.CalendarImportOpened:

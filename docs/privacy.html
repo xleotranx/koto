@@ -32,6 +32,7 @@
 
     <section>
       <h2>Data stored on your device</h2>
+      <p>On Windows, Koto can read the focused editor’s text locally through UI Automation to check that a selection is still in place. This check does not send the surrounding text to an AI provider. To replace a selection in these editors, Koto temporarily puts the result on the Windows clipboard and attempts to restore the previous contents after pasting. Clipboard history or sync may retain the result.</p>
       <ul>
         <li>Settings, your action catalog, run history, and pinned desktop widgets are stored locally in SQLite in Koto’s user config folder (<code>%AppData%\koto</code> on Windows).</li>
         <li>Your API key is stored in Windows Credential Manager (or macOS Keychain) when entered in Settings. If <code>OPENCODE_API_KEY</code> is set in your environment, Koto uses it instead and leaves the credential store untouched.</li>
