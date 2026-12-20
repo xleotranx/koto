@@ -213,14 +213,14 @@ func (b *darwinBridge) StopSpeaking() {
 	C.koto_stop_speaking()
 }
 
-func (b *darwinBridge) CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) error {
+func (b *darwinBridge) CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) (CalendarResult, error) {
 	start, err := parseCalendarTime(startISO)
 	if err != nil {
-		return err
+		return CalendarPending, err
 	}
 	end, err := parseCalendarTime(endISO)
 	if err != nil {
-		return err
+		return CalendarPending, err
 	}
 	script := `on run argv
 	set evTitle to item 1 of argv
@@ -254,11 +254,11 @@ end run`
 	out, err := exec.CommandContext(ctx, "osascript", args...).CombinedOutput()
 	if err != nil {
 		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return fmt.Errorf("calendar: %s", msg)
+			return CalendarPending, fmt.Errorf("calendar: %s", msg)
 		}
-		return fmt.Errorf("calendar: %w", err)
+		return CalendarPending, fmt.Errorf("calendar: %w", err)
 	}
-	return nil
+	return CalendarAdded, nil
 }
 
 func (b *darwinBridge) OpenPath(path string, line int) error {

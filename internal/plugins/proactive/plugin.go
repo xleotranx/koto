@@ -127,7 +127,6 @@ type Plugin struct {
 	// Secrets & provider UI state
 	apiKey          string
 	apiKeyDraft     string
-	envKeyPresent   bool
 	testingConn     bool
 	testOK          bool
 	hasTestResult   bool
@@ -218,7 +217,7 @@ type Plugin struct {
 	conversation   []llm.Message
 	calendarDraft  proactive.CalendarDraft
 	hasCalendar    bool
-	calendarSaved  bool
+	calendarResult platform.CalendarResult
 	calendarErr    string
 	wbWebView      shell.WebView
 	wbWebViewHTML  string
@@ -328,7 +327,6 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.customModel = p.setModel.Get()
 	p.langADraft = p.setLangA.Get()
 	p.langBDraft = p.setLangB.Get()
-	p.envKeyPresent = strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")) != ""
 
 	p.reloadActions()
 	if p.selectedAction == "" && len(p.actions) > 0 {
@@ -450,7 +448,7 @@ func (p *Plugin) cleanupRuntime() {
 // one. macOS asks the user again for each build that reads it, so that a
 // development build is better off with OPENCODE_API_KEY.
 func (p *Plugin) loadSecretKeyAsync() {
-	if p.headless || p.envKeyPresent || !mygo.App.IsReady() {
+	if p.headless || envAPIKey() != "" || !mygo.App.IsReady() {
 		return
 	}
 	kernel.Go(p.ctx, &p.secretTask, func(context.Context) (string, error) {
@@ -472,19 +470,26 @@ func (p *Plugin) loadSecretKeyAsync() {
 }
 
 func (p *Plugin) saveSecretKey(key string) error {
-	p.apiKey = strings.TrimSpace(key)
+	if envAPIKey() != "" {
+		return errors.New("Update OPENCODE_API_KEY and restart Koto to change the active key")
+	}
+	key = strings.TrimSpace(key)
 	if p.headless || !mygo.App.IsReady() {
+		p.apiKey = key
 		return nil
 	}
 	svc := mygo.Secrets.Service(secretsService)
-	if p.apiKey == "" {
+	if key == "" {
 		err := svc.Delete(secretsKeyName)
-		if errors.Is(err, mygo.ErrSecretNotFound) {
-			return nil
+		if err != nil && !errors.Is(err, mygo.ErrSecretNotFound) {
+			return err
 		}
+	} else if err := svc.Set(secretsKeyName, []byte(key)); err != nil {
 		return err
 	}
-	return svc.Set(secretsKeyName, []byte(p.apiKey))
+	p.secretTask.Cancel()
+	p.apiKey = key
+	return nil
 }
 
 func (p *Plugin) saveDraftAPIKey() {
@@ -496,11 +501,15 @@ func (p *Plugin) saveDraftAPIKey() {
 	p.hasTestResult = false
 }
 
-func (p *Plugin) effectiveAPIKey() string {
-	if strings.TrimSpace(p.apiKey) != "" {
-		return strings.TrimSpace(p.apiKey)
-	}
+func envAPIKey() string {
 	return strings.TrimSpace(os.Getenv("OPENCODE_API_KEY"))
+}
+
+func (p *Plugin) effectiveAPIKey() string {
+	if key := envAPIKey(); key != "" {
+		return key
+	}
+	return strings.TrimSpace(p.apiKey)
 }
 
 func (p *Plugin) reloadActions() {
@@ -664,37 +673,41 @@ func (p *Plugin) writeMagicInkFile(name, htmlDoc string) (string, error) {
 	return path, os.WriteFile(path, []byte(htmlDoc), 0o600)
 }
 
-// saveCalendarEvent creates d's event. A later run does not cancel it: that
-// could stop it halfway, with no telling whether the event exists.
-func (p *Plugin) saveCalendarEvent(task *kernel.Task, d proactive.CalendarDraft, done func(error)) {
-	bridge := p.bridge
-	kernel.Go(p.ctx, task, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
-	}, func(_ struct{}, err error) { done(err) })
-}
+const calendarImportMessage = "Finish importing the event in your calendar app."
 
 func (p *Plugin) calendarFailedToast(d proactive.CalendarDraft, err error) {
 	p.host.Toast(ui.Toast{Title: "Couldn't add " + d.Title, Description: err.Error(), Type: native.ToastError})
 }
 
 func (p *Plugin) confirmWorkbenchCalendar() {
-	if !p.hasCalendar || p.calendarSaved || p.calTask != nil && p.calTask.Running() {
+	if !p.hasCalendar || p.calendarResult == platform.CalendarAdded || p.calTask != nil && p.calTask.Running() {
 		return
 	}
 	d := p.calendarDraft
 	p.calendarErr = ""
+	p.calendarResult = platform.CalendarPending
 	task := &kernel.Task{}
 	p.calTask = task
-	p.saveCalendarEvent(task, d, func(err error) {
-		p.finishCalendarSave(task, d, err)
-		if err == nil {
+	// An action change must let this handoff finish on its own task.
+	bridge := p.bridge
+	kernel.Go(p.ctx, task, func(ctx context.Context) (platform.CalendarResult, error) {
+		return bridge.CreateCalendarEvent(ctx, d.Title, d.StartISO, d.EndISO, d.Notes)
+	}, func(result platform.CalendarResult, err error) {
+		p.finishCalendarSave(task, d, result, err)
+		if err != nil {
+			return
+		}
+		switch result {
+		case platform.CalendarAdded:
 			p.host.Toast(ui.Toast{Title: "Calendar event added", Description: d.Title, Type: native.ToastSuccess})
+		case platform.CalendarImportOpened:
+			p.host.Toast(ui.Toast{Title: "Calendar file opened", Description: calendarImportMessage, Type: native.ToastInfo})
 		}
 	})
 }
 
 // finishCalendarSave reports a save on the card that still holds its task.
-func (p *Plugin) finishCalendarSave(task *kernel.Task, d proactive.CalendarDraft, err error) {
+func (p *Plugin) finishCalendarSave(task *kernel.Task, d proactive.CalendarDraft, result platform.CalendarResult, err error) {
 	if task != p.calTask {
 		if err != nil {
 			p.calendarFailedToast(d, err)
@@ -705,7 +718,7 @@ func (p *Plugin) finishCalendarSave(task *kernel.Task, d proactive.CalendarDraft
 		p.calendarErr = err.Error()
 		return
 	}
-	p.calendarSaved = true
+	p.calendarResult = result
 }
 
 func (p *Plugin) testProviderConnection() {

@@ -11,6 +11,7 @@ import (
 	"koto/internal/contract/proactive"
 	"koto/internal/detect"
 	"koto/internal/magicink"
+	"koto/internal/platform"
 	"koto/internal/store"
 
 	"github.com/xleotranx/hako/miniapp"
@@ -34,20 +35,21 @@ func (p *Plugin) workbenchView(c *ui.Context) {
 
 // panelOutput binds the result view to the current run.
 type panelOutput struct {
-	actionID, activeTitle, outputText, outputErr              string
-	activeKind                                                proactive.ActionKind
-	running, hasWidget, hasCalendar, calendarSaved, canRefine bool
-	elapsedMs                                                 int
-	diffSpans                                                 []detect.DiffSpan
-	showDiff                                                  *bool
-	webView                                                   shell.WebView
-	calendarDraft                                             proactive.CalendarDraft
-	calendarErr                                               string
-	confirm                                                   func()
-	markdown                                                  *markdown.Options
-	followupDraft                                             *string
-	refine, copy                                              func(string)
-	widget, input, state, deskTarget                          string
+	actionID, activeTitle, outputText, outputErr string
+	activeKind                                   proactive.ActionKind
+	running, hasWidget, hasCalendar, canRefine   bool
+	calendarResult                               platform.CalendarResult
+	elapsedMs                                    int
+	diffSpans                                    []detect.DiffSpan
+	showDiff                                     *bool
+	webView                                      shell.WebView
+	calendarDraft                                proactive.CalendarDraft
+	calendarErr                                  string
+	confirm                                      func()
+	markdown                                     *markdown.Options
+	followupDraft                                *string
+	refine, copy                                 func(string)
+	widget, input, state, deskTarget             string
 }
 
 func (p *Plugin) currentOutput() panelOutput {
@@ -56,7 +58,7 @@ func (p *Plugin) currentOutput() panelOutput {
 		outputText: p.outputText, outputErr: p.outputErr, running: p.running, elapsedMs: p.elapsedMs,
 		diffSpans: p.diffSpans, showDiff: &p.showDiff,
 		hasWidget: p.wbWebViewHTML != "", webView: p.wbWebView, markdown: &p.wbMarkdownOpts,
-		hasCalendar: p.hasCalendar, calendarDraft: p.calendarDraft, calendarSaved: p.calendarSaved, calendarErr: p.calendarErr, confirm: p.confirmWorkbenchCalendar,
+		hasCalendar: p.hasCalendar, calendarDraft: p.calendarDraft, calendarResult: p.calendarResult, calendarErr: p.calendarErr, confirm: p.confirmWorkbenchCalendar,
 		widget: p.wbWidget, input: p.inputText, state: p.wbState, deskTarget: p.deskTarget,
 		canRefine: len(p.conversation) > 0 || (p.wbFormat == "openui" && p.wbApp != nil && p.wbWidget != ""), followupDraft: &p.followupDraft, refine: p.runWorkbenchFollowup, copy: p.copyCanvasText,
 	}
@@ -200,7 +202,7 @@ func (p *Plugin) renderOutcomeBody(c *ui.Context, pal native.Palette) {
 				renderMarkdown(c, pal, out)
 			}
 		} else if out.hasCalendar {
-			p.renderCalendarCard(c, pal, &p.calendarDraft, out.calendarSaved, out.calendarErr, out.confirm)
+			p.renderCalendarCard(c, pal, &p.calendarDraft, out.calendarResult, out.calendarErr, out.confirm)
 		} else if kind == proactive.ActionMagicInk {
 			if !out.running && out.outputText != "" {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -221,6 +223,11 @@ func (p *Plugin) renderOutcomeBody(c *ui.Context, pal native.Palette) {
 
 func (p *Plugin) renderInlineKeyRecovery(c *ui.Context, pal native.Palette) {
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		if envAPIKey() != "" {
+			ui.Text(c, p.outputErr).FontSize(13).TextColor(pal.Danger)
+			ui.Text(c, "Update OPENCODE_API_KEY and restart Koto.").FontSize(12.5).TextColor(pal.Muted)
+			return
+		}
 		ui.Text(c, "Add your API key").FontSize(14).FontWeight(600).TextColor(pal.Text)
 		ui.Text(c, "Stored locally in "+secretStoreName()+" for "+p.setPreset.Get()+".").FontSize(12.5).TextColor(pal.Muted)
 		saveAndRetry := func() {
@@ -292,7 +299,8 @@ func renderMarkdown(c *ui.Context, pal native.Palette, out panelOutput) {
 	}
 }
 
-func (p *Plugin) renderCalendarCard(c *ui.Context, pal native.Palette, d *proactive.CalendarDraft, saved bool, errMsg string, onConfirm func()) {
+func (p *Plugin) renderCalendarCard(c *ui.Context, pal native.Palette, d *proactive.CalendarDraft, result platform.CalendarResult, errMsg string, onConfirm func()) {
+	saved := result == platform.CalendarAdded
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		if saved {
 			ui.Text(c, d.Title).FontSize(15).FontWeight(600).TextColor(pal.Text)
@@ -310,13 +318,16 @@ func (p *Plugin) renderCalendarCard(c *ui.Context, pal native.Palette, d *proact
 		if errMsg != "" {
 			ui.Text(c, errMsg).FontSize(12).TextColor(pal.Danger)
 		}
+		if result == platform.CalendarImportOpened {
+			ui.Text(c, calendarImportMessage).FontSize(12.5).TextColor(pal.Muted)
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if saved {
 				ui.Icon(c, iconCheck()).Width(14).Height(14).TextColor(pal.GreenBadge)
 				ui.Text(c, "Added to Calendar").FontSize(12.5).FontWeight(600).TextColor(pal.GreenBadge)
 			} else {
 				c.Key("cal-confirm")
-				native.Button(c, "Add to Calendar", native.ButtonPrimary).Height(30).OnClick(onConfirm)
+				native.Button(c, calendarConfirmLabel(), native.ButtonPrimary).Height(30).OnClick(onConfirm)
 			}
 		})
 	})

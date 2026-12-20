@@ -13,13 +13,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -37,6 +40,10 @@ const (
 
 // ErrConflict is returned when a file on disk changed since the caller last read it.
 var ErrConflict = errors.New("file changed externally; reload before saving")
+
+// Serialize revision checks and replacements across widget writes, including
+// when several widgets refer to a file through differently spelled paths.
+var tableWriteMu sync.Mutex
 
 // Binding names the optional local folder and data file attached to a widget.
 type Binding struct {
@@ -94,12 +101,19 @@ func FolderList(ctx context.Context, dir string) ([]map[string]any, error) {
 
 // ReadTable parses a .csv, .tsv, .json, or .md checklist file into flat row maps.
 func ReadTable(path string) (rows []map[string]any, headers []string, rev string, err error) {
+	path = strings.TrimSpace(path)
 	raw, err := readLimited(path, MaxFileBytes)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	rev = HashBytes(raw)
-	ext := strings.ToLower(filepath.Ext(path))
+	rows, headers, err = parseTable(raw, strings.ToLower(filepath.Ext(path)))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return rows, headers, HashBytes(raw), nil
+}
+
+func parseTable(raw []byte, ext string) (rows []map[string]any, headers []string, err error) {
 	switch ext {
 	case ".csv":
 		rows, headers, err = parseDelimited(raw, ',')
@@ -108,39 +122,44 @@ func ReadTable(path string) (rows []map[string]any, headers []string, rev string
 	case ".json":
 		rows, headers, err = parseJSONRows(raw)
 	case ".md", ".markdown":
-		rows, headers = parseMarkdownTasks(raw)
+		rows, headers, err = parseMarkdownTasks(raw)
 	default:
-		return nil, nil, "", fmt.Errorf("unsupported table format %q (use .csv, .tsv, .json, or .md)", ext)
+		return nil, nil, fmt.Errorf("unsupported table format %q (use .csv, .tsv, .json, or .md)", ext)
 	}
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return rows, headers, rev, nil
+	return rows, headers, err
 }
 
-// WriteTable writes rows back to path atomically, checking expectedRev when provided.
+// WriteTable replaces a table only if expectedRev matches its current contents.
+// An empty revision can create a new file.
 func WriteTable(path string, rows []map[string]any, headers []string, expectedRev string) (string, error) {
 	if len(rows) > MaxRows {
 		return "", fmt.Errorf("too many rows (%d > %d)", len(rows), MaxRows)
 	}
-	if existing, err := readLimited(path, MaxFileBytes); err == nil {
-		if expectedRev != "" && HashBytes(existing) != expectedRev {
-			return "", ErrConflict
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-
 	cols := normalizeHeaders(rows, headers)
 	if len(cols) > MaxColumns {
 		return "", fmt.Errorf("too many columns (%d > %d)", len(cols), MaxColumns)
 	}
 
+	path = strings.TrimSpace(path)
 	ext := strings.ToLower(filepath.Ext(path))
-	var (
-		data []byte
-		err  error
-	)
+	tableWriteMu.Lock()
+	defer tableWriteMu.Unlock()
+	existing, err := readLimited(path, MaxFileBytes)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err == nil {
+		if HashBytes(existing) != expectedRev {
+			return "", ErrConflict
+		}
+		if _, _, err := parseTable(existing, ext); err != nil {
+			return "", err
+		}
+	} else if expectedRev != "" {
+		return "", ErrConflict
+	}
+
+	var data []byte
 	switch ext {
 	case ".csv":
 		data, err = encodeDelimited(rows, cols, ',')
@@ -149,7 +168,7 @@ func WriteTable(path string, rows []map[string]any, headers []string, expectedRe
 	case ".json":
 		data, err = encodeJSONRows(rows)
 	case ".md", ".markdown":
-		data = encodeMarkdownTasks(rows)
+		data, err = updateMarkdownTasks(existing, rows)
 	default:
 		return "", fmt.Errorf("unsupported table format %q (use .csv, .tsv, .json, or .md)", ext)
 	}
@@ -271,11 +290,11 @@ func parseDelimited(raw []byte, comma rune) ([]map[string]any, []string, error) 
 	if len(headers) > MaxColumns {
 		return nil, nil, fmt.Errorf("too many columns (%d > %d)", len(headers), MaxColumns)
 	}
-	rows := make([]map[string]any, 0, min(len(recs)-1, MaxRows))
+	if len(recs)-1 > MaxRows {
+		return nil, nil, fmt.Errorf("too many rows (%d > %d)", len(recs)-1, MaxRows)
+	}
+	rows := make([]map[string]any, 0, len(recs)-1)
 	for _, rec := range recs[1:] {
-		if len(rows) >= MaxRows {
-			break
-		}
 		row := make(map[string]any, len(headers))
 		for i, h := range headers {
 			if i < len(rec) {
@@ -323,7 +342,7 @@ func parseJSONRows(raw []byte) ([]map[string]any, []string, error) {
 		return nil, nil, fmt.Errorf("expected a JSON array of objects: %w", err)
 	}
 	if len(rows) > MaxRows {
-		rows = rows[:MaxRows]
+		return nil, nil, fmt.Errorf("too many rows (%d > %d)", len(rows), MaxRows)
 	}
 	headers := normalizeHeaders(rows, nil)
 	if len(headers) > MaxColumns {
@@ -343,51 +362,126 @@ func encodeJSONRows(rows []map[string]any) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-func parseMarkdownTasks(raw []byte) ([]map[string]any, []string) {
+func parseMarkdownTasks(raw []byte) ([]map[string]any, []string, error) {
 	headers := []string{"text", "done"}
 	rows := []map[string]any{}
-	for line := range strings.Lines(string(raw)) {
-		t := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(t, "- [ ] ") || strings.HasPrefix(t, "* [ ] "):
-			rows = append(rows, map[string]any{"text": strings.TrimSpace(t[6:]), "done": false})
-		case strings.HasPrefix(t, "- [x] ") || strings.HasPrefix(t, "- [X] ") ||
-			strings.HasPrefix(t, "* [x] ") || strings.HasPrefix(t, "* [X] "):
-			rows = append(rows, map[string]any{"text": strings.TrimSpace(t[6:]), "done": true})
+	for line, mark := range markdownLines(raw) {
+		if mark < 0 {
+			continue
 		}
 		if len(rows) >= MaxRows {
-			break
+			return nil, nil, fmt.Errorf("too many rows (limit %d)", MaxRows)
 		}
+		rows = append(rows, map[string]any{"text": strings.TrimSpace(line[mark+3:]), "done": line[mark] != ' '})
 	}
-	return rows, headers
+	return rows, headers, nil
 }
 
-func encodeMarkdownTasks(rows []map[string]any) []byte {
-	var b strings.Builder
-	for _, row := range rows {
-		done := false
-		switch v := row["done"].(type) {
-		case bool:
-			done = v
-		case string:
-			lv := strings.ToLower(strings.TrimSpace(v))
-			done = lv == "true" || lv == "x" || lv == "1" || lv == "yes"
+// markdownLines also reports the position of a task's checkbox, if any.
+func markdownLines(raw []byte) iter.Seq2[string, int] {
+	return func(yield func(string, int) bool) {
+		var fence byte
+		var fenceLen int
+		for line := range strings.Lines(string(raw)) {
+			content := strings.TrimLeftFunc(line, unicode.IsSpace)
+			mark := -1
+			if strings.HasPrefix(content, "```") || strings.HasPrefix(content, "~~~") {
+				n := 3
+				for n < len(content) && content[n] == content[0] {
+					n++
+				}
+				if fence == 0 {
+					fence, fenceLen = content[0], n
+				} else if content[0] == fence && n >= fenceLen && strings.TrimSpace(content[n:]) == "" {
+					fence = 0
+				}
+			} else if fence == 0 && len(content) >= 6 && (content[0] == '-' || content[0] == '*') &&
+				content[1:3] == " [" && content[4:6] == "] " && strings.ContainsRune(" xX", rune(content[3])) {
+				mark = len(line) - len(content) + 3
+			}
+			if !yield(line, mark) {
+				return
+			}
 		}
-		mark := " "
-		if done {
-			mark = "x"
-		}
-		text := ""
-		if v, ok := row["text"]; ok && v != nil {
-			text = strings.TrimSpace(fmt.Sprint(v))
-		}
-		b.WriteString("- [")
-		b.WriteString(mark)
-		b.WriteString("] ")
-		b.WriteString(text)
-		b.WriteByte('\n')
 	}
-	return []byte(b.String())
+}
+
+func updateMarkdownTasks(raw []byte, rows []map[string]any) ([]byte, error) {
+	// Reuse the document's task positions, indentation, bullets, and spacing.
+	// Keep its non-task lines byte-for-byte.
+	var b strings.Builder
+	index := 0
+	for line, mark := range markdownLines(raw) {
+		if mark < 0 {
+			b.WriteString(line)
+			continue
+		}
+		if index >= len(rows) {
+			continue
+		}
+		text, checked, err := markdownRow(rows[index])
+		if err != nil {
+			return nil, err
+		}
+		index++
+		if checked == 'x' && line[mark] == 'X' {
+			checked = 'X'
+		}
+		b.WriteString(line[:mark])
+		b.WriteByte(checked)
+		tail := line[mark+3:]
+		if text == strings.TrimSpace(tail) {
+			b.WriteString(line[mark+1:])
+			continue
+		}
+		b.WriteString(line[mark+1 : mark+3])
+		body := strings.TrimLeftFunc(tail, unicode.IsSpace)
+		if body == "" {
+			b.WriteString(text)
+			b.WriteString(tail)
+			continue
+		}
+		b.WriteString(tail[:len(tail)-len(body)])
+		b.WriteString(text)
+		b.WriteString(body[len(strings.TrimRightFunc(body, unicode.IsSpace)):])
+	}
+	newline := "\n"
+	if bytes.Contains(raw, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	for _, row := range rows[index:] {
+		text, checked, err := markdownRow(row)
+		if err != nil {
+			return nil, err
+		}
+		if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
+			b.WriteString(newline)
+		}
+		fmt.Fprintf(&b, "- [%c] %s%s", checked, text, newline)
+	}
+	return []byte(b.String()), nil
+}
+
+func markdownRow(row map[string]any) (text string, mark byte, err error) {
+	if v := row["text"]; v != nil {
+		text = strings.TrimSpace(fmt.Sprint(v))
+	}
+	if strings.ContainsAny(text, "\r\n") {
+		return "", 0, errors.New("Markdown task text must fit on one line")
+	}
+	mark = ' '
+	switch v := row["done"].(type) {
+	case bool:
+		if v {
+			mark = 'x'
+		}
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "x", "1", "yes":
+			mark = 'x'
+		}
+	}
+	return text, mark, nil
 }
 
 func normalizeHeaders(rows []map[string]any, headers []string) []string {

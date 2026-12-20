@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,6 +93,31 @@ func TestStreamRejectsOtherResponses(t *testing.T) {
 			t.Errorf("%s: TestConnection passed", tc.contentType)
 		}
 		srv.Close()
+	}
+}
+
+func TestStreamRequiresTerminalEvent(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		wantErr    error
+	}{
+		{name: "interrupted", wantErr: io.ErrUnexpectedEOF},
+		{name: "done", tail: "data: [DONE]\n\n"},
+		{name: "finish reason", tail: "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}`)
+				fmt.Fprintln(w)
+				fmt.Fprint(w, tc.tail)
+			}))
+			defer srv.Close()
+			out, _, err := NewClient().Stream(context.Background(), Request{BaseURL: srv.URL}, nil)
+			if out != "Hello" || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Stream = %q, %v", out, err)
+			}
+		})
 	}
 }
 

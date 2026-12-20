@@ -45,3 +45,10 @@ func defaultAgentAppName() string {
 func needsOSPermissions() bool {
 	return runtime.GOOS == "darwin"
 }
+
+func calendarConfirmLabel() string {
+	if runtime.GOOS == "windows" {
+		return "Open Calendar File"
+	}
+	return "Add to Calendar"
+}

@@ -95,6 +95,7 @@ type sseChunk struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Error *struct {
 		Message string `json:"message"`
@@ -226,6 +227,7 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	streamed := false
+	finished := false
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 || line[0] == ':' {
@@ -237,6 +239,7 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 		streamed = true
 		data := bytes.TrimSpace(bytes.TrimPrefix(line, sseDataPrefix))
 		if bytes.Equal(data, sseDone) {
+			finished = true
 			break
 		}
 		var chunk sseChunk
@@ -247,6 +250,9 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 			return out.String(), int(time.Since(start).Milliseconds()), errors.New(chunk.Error.Message)
 		}
 		for _, ch := range chunk.Choices {
+			if ch.FinishReason != "" {
+				finished = true
+			}
 			delta := ch.Delta.Content
 			if delta == "" {
 				delta = ch.Message.Content
@@ -267,6 +273,9 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string)) 
 	}
 	if !streamed {
 		return "", 0, unexpectedResponse(ct)
+	}
+	if !finished {
+		return out.String(), int(time.Since(start).Milliseconds()), fmt.Errorf("completion stream ended before a final response: %w", io.ErrUnexpectedEOF)
 	}
 	return out.String(), int(time.Since(start).Milliseconds()), nil
 }

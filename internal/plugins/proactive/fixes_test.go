@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"koto/internal/contract/proactive"
+	"koto/internal/platform"
 
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
@@ -94,7 +95,7 @@ func TestCalendarSaveStaysWithItsRun(t *testing.T) {
 	r.confirmWorkbenchCalendar()
 	draft("B")
 	r.h.Flush()
-	if r.calendarSaved {
+	if r.calendarResult != platform.CalendarPending {
 		t.Fatal("B shows A's event as its own")
 	}
 	draft("C")
@@ -102,8 +103,45 @@ func TestCalendarSaveStaysWithItsRun(t *testing.T) {
 	draft("D")
 	r.confirmWorkbenchCalendar() // while C is still being saved
 	r.h.Flush()
-	if !r.calendarSaved {
+	if r.calendarResult != platform.CalendarAdded {
 		t.Fatal("D was not saved")
+	}
+}
+
+func TestCalendarImportCanBeReopened(t *testing.T) {
+	r := newRig(t)
+	r.bridge.calendarImport = true
+	r.hasCalendar = true
+	r.calendarDraft.Title = "Design review"
+	r.confirmWorkbenchCalendar()
+	firstTask := r.calTask
+	r.h.Flush()
+	if r.calendarResult != platform.CalendarImportOpened ||
+		!slices.Contains(r.host.Toasts, "Calendar file opened") || slices.Contains(r.host.Toasts, "Calendar event added") {
+		t.Fatalf("calendar result = %v, toasts = %v", r.calendarResult, r.host.Toasts)
+	}
+	r.confirmWorkbenchCalendar()
+	if r.calTask == firstTask {
+		t.Fatal("an import handoff prevented reopening the calendar file")
+	}
+	r.h.Flush()
+}
+
+func TestEnvironmentKeyOverridesSavedKey(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+	r := newRig(t)
+	stored := r.apiKey
+	if stored == "" {
+		t.Fatal("the test fixture has no saved key")
+	}
+	t.Setenv("OPENCODE_API_KEY", "  env-key  ")
+	for _, edit := range []string{"new-key", ""} {
+		if err := r.saveSecretKey(edit); err == nil {
+			t.Fatal("saved-key edit accepted during environment override")
+		}
+		if r.effectiveAPIKey() != "env-key" || r.apiKey != stored {
+			t.Fatal("the edit changed the stored or active key")
+		}
 	}
 }
 

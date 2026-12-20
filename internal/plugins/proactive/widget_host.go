@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"koto/internal/platform"
 	"koto/internal/widgetdata"
 
 	"github.com/egoist/mygo"
@@ -70,6 +71,7 @@ func (h *widgetHost) Changed() {
 		return
 	}
 	d.State = next
+	d.stateDirty = true
 	kernel.Go(h.scope, &h.stateTask, func(ctx context.Context) (struct{}, error) {
 		select {
 		case <-ctx.Done():
@@ -78,7 +80,7 @@ func (h *widgetHost) Changed() {
 		}
 		return struct{}{}, nil
 	}, func(_ struct{}, err error) {
-		if err == nil && !h.disposed {
+		if err == nil && !h.disposed && d.stateDirty {
 			p.saveDeskWidget(d)
 		}
 	})
@@ -127,7 +129,7 @@ func (h *widgetHost) Fetch(f openui.Fetch) {
 	type fetchResult struct {
 		data  any
 		rev   string
-		toast string
+		toast ui.Toast
 	}
 
 	kernel.Go(h.scope, new(kernel.Task), func(ctx context.Context) (fetchResult, error) {
@@ -143,10 +145,20 @@ func (h *widgetHost) Fetch(f openui.Fetch) {
 			if title == "" || startISO == "" || endISO == "" {
 				return fetchResult{}, errors.New("title, start_iso, and end_iso are required")
 			}
-			if err := p.bridge.CreateCalendarEvent(ctx, title, startISO, endISO, notes); err != nil {
+			result, err := p.bridge.CreateCalendarEvent(ctx, title, startISO, endISO, notes)
+			if err != nil {
 				return fetchResult{}, err
 			}
-			return fetchResult{data: map[string]any{"ok": true, "title": title}, toast: "Added to Calendar"}, nil
+			if result == platform.CalendarImportOpened {
+				return fetchResult{
+					data:  map[string]any{"ok": false, "title": title, "importOpened": true, "message": calendarImportMessage},
+					toast: ui.Toast{Title: "Calendar file opened", Description: calendarImportMessage, Type: native.ToastInfo},
+				}, nil
+			}
+			return fetchResult{
+				data:  map[string]any{"ok": true, "title": title, "importOpened": false},
+				toast: ui.Toast{Title: "Added to Calendar", Type: native.ToastSuccess},
+			}, nil
 
 		case "file.open":
 			if !f.Mutation {
@@ -255,8 +267,8 @@ func (h *widgetHost) Fetch(f openui.Fetch) {
 		if err == nil && d != nil && res.rev != "" {
 			d.revision = res.rev
 		}
-		if err == nil && res.toast != "" {
-			p.host.Toast(ui.Toast{Title: res.toast, Type: native.ToastSuccess})
+		if err == nil && res.toast.Title != "" {
+			p.host.Toast(res.toast)
 		}
 		if target := h.targetApp(); target != nil {
 			target.Deliver(f.ID, res.data, err)
@@ -280,8 +292,8 @@ func (p *Plugin) readClipboardText() string {
 func kotoTools(b widgetdata.Binding) []miniapp.Tool {
 	tools := []miniapp.Tool{
 		{
-			Signature: `calendar.add({title: string, start_iso: string, end_iso: string, notes?: string}) → {ok: boolean}`,
-			About:     "Create a calendar event. Timestamps use YYYY-MM-DD HH:MM:SS.",
+			Signature: `calendar.add({title: string, start_iso: string, end_iso: string, notes?: string}) → {ok: boolean, importOpened: boolean, message?: string}`,
+			About:     "Add a calendar event or open it for import. A true ok confirms creation. Show message when importOpened is true. Timestamps use YYYY-MM-DD HH:MM:SS.",
 			Changes:   true,
 		},
 		{
@@ -316,7 +328,7 @@ func kotoTools(b widgetdata.Binding) []miniapp.Tool {
 			},
 			miniapp.Tool{
 				Signature: `file.write_table({rows: object[], headers?: string[]}) → {ok: boolean}`,
-				About:     "Save updated rows back to the bound CSV, TSV, JSON, or Markdown file.",
+				About:     "Save updated rows back to the bound CSV, TSV, JSON, or Markdown file. Read the current table before editing it.",
 				Changes:   true,
 			},
 			miniapp.Tool{

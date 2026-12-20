@@ -46,6 +46,7 @@ type deskWidget struct {
 	dark       bool // how its page was drawn
 	fit        bool // takes the height its page reports next
 	moved      bool // its place is not saved yet
+	stateDirty bool // its state is not saved yet
 	saveTask   kernel.Task
 	stateTask  kernel.Task
 }
@@ -216,7 +217,9 @@ func readWidgetState(ctx context.Context, web shell.WebView) string {
 func (p *Plugin) saveDeskWidget(d *deskWidget) {
 	if err := p.db.SaveWidget(d.Widget); err != nil {
 		p.deskError("Couldn't save "+d.Title, err)
+		return
 	}
+	d.stateDirty = false
 }
 
 // deskMoved saves the place of d once it stops moving.
@@ -233,17 +236,19 @@ func (p *Plugin) deskMoved(d *deskWidget) {
 		return struct{}{}, ctx.Err()
 	}, func(_ struct{}, err error) {
 		if err == nil {
-			p.saveDeskPlace(d)
+			p.flushDeskWidget(d)
 		}
 	})
 }
 
-func (p *Plugin) saveDeskPlace(d *deskWidget) {
-	if !d.moved || !slices.Contains(p.desk, d) {
+func (p *Plugin) flushDeskWidget(d *deskWidget) {
+	if (!d.moved && !d.stateDirty) || !slices.Contains(p.desk, d) {
 		return
 	}
-	d.moved = false
-	d.Bounds = d.win.Bounds()
+	if d.moved {
+		d.moved = false
+		d.Bounds = d.win.Bounds()
+	}
 	p.saveDeskWidget(d)
 }
 
@@ -278,7 +283,7 @@ func clampToDisplay(x, y, w, h int) (int, int) {
 
 func (p *Plugin) closeDesktop() {
 	for _, d := range p.desk {
-		p.saveDeskPlace(d)
+		p.flushDeskWidget(d)
 		if d.watchScope != nil {
 			d.watchScope.Dispose()
 			d.watchScope = nil

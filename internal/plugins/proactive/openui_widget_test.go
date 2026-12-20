@@ -108,6 +108,35 @@ func TestOpenUIWorkbenchPinRestoreAndRefine(t *testing.T) {
 	}
 }
 
+func TestClosingDesktopFlushesPendingWidgetState(t *testing.T) {
+	r, wins := newOpenUIDeskRig(t)
+	w := store.Widget{
+		ID: "counter", Format: "openui",
+		Source: `root = App("Counter", [Button("Increment", @Set($n, $n + 1)), Text("Count " + $n)])
+$n = 0`,
+		Bounds: proactive.DesktopBounds{W: 340, H: 250},
+	}
+	if err := r.openDeskWidget(w, false); err != nil {
+		t.Fatal(err)
+	}
+	d := r.desk[0]
+	r.saveDeskWidget(d)
+	tt := ui.NewTester((*wins)[0].view, 340, 250)
+	tt.Frame()
+	if err := tt.Click("Increment"); err != nil {
+		t.Fatal(err)
+	}
+	if !d.stateDirty || d.moved || !d.host.stateTask.Running() {
+		t.Fatalf("expected pending state-only save, state=%q", d.State)
+	}
+	r.closeDesktop()
+	saved, err := r.db.ListWidgets()
+	if err != nil || len(saved) != 1 || saved[0].State != `{"$n":1}` {
+		t.Fatalf("saved widgets = %+v, err = %v", saved, err)
+	}
+	r.h.Flush()
+}
+
 func TestOpenUIFeedSelectionToWidget(t *testing.T) {
 	r, _ := newOpenUIDeskRig(t)
 	r.inputText = "buy milk"

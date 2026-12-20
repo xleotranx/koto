@@ -13,6 +13,7 @@ import (
 	"koto/internal/detect"
 	"koto/internal/llm"
 	"koto/internal/magicink"
+	"koto/internal/platform"
 	"koto/internal/store"
 
 	"github.com/xleotranx/wada-kit/contract/shell"
@@ -132,7 +133,7 @@ func (p *Plugin) resetWorkbenchOutcome() {
 	p.showDiff = false
 	p.diffSpans = nil
 	p.hasCalendar = false
-	p.calendarSaved = false
+	p.calendarResult = platform.CalendarPending
 	p.calendarErr = ""
 	p.calTask = nil
 	p.wbWebViewHTML = ""
@@ -220,6 +221,7 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	}, func(res llmResult, err error) {
 		p.running = false
 		if err != nil {
+			p.outputText = ""
 			p.outputNeedsKey = errors.Is(err, llm.ErrMissingKey) || errors.Is(err, llm.ErrInvalidKey)
 			p.outputErr = friendlyLLMError(err)
 			return
@@ -369,6 +371,7 @@ func (p *Plugin) runWorkbenchFollowup(instruction string) {
 	}, func(res llmResult, err error) {
 		p.running = false
 		if err != nil {
+			p.outputText = ""
 			p.outputNeedsKey = errors.Is(err, llm.ErrMissingKey) || errors.Is(err, llm.ErrInvalidKey)
 			p.outputErr = friendlyLLMError(err)
 			return

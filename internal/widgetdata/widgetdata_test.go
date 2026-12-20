@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,7 +76,8 @@ func TestReadWriteTableFormatsAndConflict(t *testing.T) {
 
 	// Markdown checklist
 	mdPath := filepath.Join(dir, "todo.md")
-	if err := os.WriteFile(mdPath, []byte("# Tasks\n- [ ] Write docs\n- [x] Ship v1\n"), 0o644); err != nil {
+	markdown := "# Tasks\r\n\r\nNotes\r\n* [ ] Write docs\r\n  - [X] Ship v1  \r\n\r\n```md\r\n- [ ] Example\r\n```\r\n"
+	if err := os.WriteFile(mdPath, []byte(markdown), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mdRows, _, mdRev, err := ReadTable(mdPath)
@@ -86,9 +88,71 @@ func TestReadWriteTableFormatsAndConflict(t *testing.T) {
 	if _, err := WriteTable(mdPath, mdRows, nil, mdRev); err != nil {
 		t.Fatalf("WriteTable MD: %v", err)
 	}
+	if got, err := os.ReadFile(mdPath); err != nil || string(got) != strings.Replace(markdown, "* [ ]", "* [x]", 1) {
+		t.Fatalf("Markdown after save = %q, err = %v", got, err)
+	}
 	mdRows2, _, _, err := ReadTable(mdPath)
 	if err != nil || len(mdRows2) != 2 || mdRows2[0]["done"] != true {
 		t.Fatalf("MD round-trip rows=%#v err=%v", mdRows2, err)
+	}
+}
+
+func TestOversizeTableStaysIntact(t *testing.T) {
+	for ext, input := range map[string]string{
+		".csv":  "name\n" + strings.Repeat("row\n", MaxRows) + "last\n",
+		".tsv":  "name\tqty\n" + strings.Repeat("row\t1\n", MaxRows) + "last\t2\n",
+		".json": "[" + strings.Repeat(`{"name":"row"},`, MaxRows) + `{"name":"last"}]`,
+		".md":   strings.Repeat("- [ ] row\n", MaxRows) + "- [ ] last\n",
+	} {
+		t.Run(ext, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "table"+ext)
+			if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := ReadTable(path); err == nil {
+				t.Fatal("oversize table was accepted for reading")
+			}
+			if _, err := WriteTable(path, nil, nil, HashBytes([]byte(input))); err == nil || errors.Is(err, ErrConflict) {
+				t.Fatal("oversize table was accepted for replacement")
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != input {
+				t.Fatalf("file changed after rejected write, err = %v", err)
+			}
+		})
+	}
+}
+
+func TestConcurrentWritesRejectStaleRevision(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	rev, err := WriteTable(path, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteTable(path, nil, nil, ""); !errors.Is(err, ErrConflict) {
+		t.Fatalf("write without a revision returned %v, want conflict", err)
+	}
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, value := range []string{"first", "second"} {
+		go func() {
+			<-start
+			_, err := WriteTable(path, []map[string]any{{"name": value}}, nil, rev)
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrConflict) {
+		t.Fatalf("writes returned %v and %v, want one success and one conflict", first, second)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteTable(path, nil, nil, rev); !errors.Is(err, ErrConflict) {
+		t.Fatalf("write after deletion returned %v, want conflict", err)
 	}
 }
 

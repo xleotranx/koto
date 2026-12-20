@@ -21,6 +21,7 @@ import (
 
 type fakeBridge struct {
 	calendarHit     bool
+	calendarImport  bool
 	openedPath      string
 	openedLine      int
 	openErr         error
@@ -77,9 +78,12 @@ func (f *fakeBridge) Speak(text, _ string) bool {
 	return true
 }
 func (f *fakeBridge) StopSpeaking() {}
-func (f *fakeBridge) CreateCalendarEvent(_ context.Context, title, startISO, endISO, notes string) error {
+func (f *fakeBridge) CreateCalendarEvent(_ context.Context, title, startISO, endISO, notes string) (platform.CalendarResult, error) {
 	f.calendarHit = title != ""
-	return nil
+	if f.calendarImport {
+		return platform.CalendarImportOpened, nil
+	}
+	return platform.CalendarAdded, nil
 }
 func (f *fakeBridge) OpenPath(path string, line int) error {
 	f.openedPath = path

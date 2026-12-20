@@ -20,6 +20,14 @@ type CapturedSelection struct {
 	TargetID uint64
 }
 
+type CalendarResult int
+
+const (
+	CalendarPending CalendarResult = iota
+	CalendarAdded
+	CalendarImportOpened
+)
+
 // Bridge abstracts native OS interactions so tests can use a fake implementation.
 type Bridge interface {
 	SupportsNative() bool
@@ -49,7 +57,7 @@ type Bridge interface {
 	Speak(text, locale string) bool
 	StopSpeaking()
 
-	CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) error
+	CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) (CalendarResult, error)
 	// OpenPath opens a local file and waits until it was handed to an app, so
 	// call it off the UI thread.
 	OpenPath(path string, line int) error

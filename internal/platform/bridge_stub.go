@@ -31,7 +31,7 @@ func (stubBridge) ScanScreenOCR(string, string) (string, error) {
 }
 func (stubBridge) Speak(string, string) bool { return false }
 func (stubBridge) StopSpeaking()             {}
-func (stubBridge) CreateCalendarEvent(context.Context, string, string, string, string) error {
-	return errors.New("Calendar unavailable")
+func (stubBridge) CreateCalendarEvent(context.Context, string, string, string, string) (CalendarResult, error) {
+	return CalendarPending, errors.New("Calendar unavailable")
 }
 func (stubBridge) OpenPath(string, int) error { return errors.New("OpenPath unavailable") }

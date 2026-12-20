@@ -600,13 +600,13 @@ func (p *Plugin) settingsProviderView(c *ui.Context) {
 		}
 
 		ui.Column(c).FillWidth().Gap(fieldGap).Children(func() {
+			if envAPIKey() != "" {
+				settingsLabel(c, pal, "API Key").Tooltip("Using OPENCODE_API_KEY")
+				ui.Text(c, "Using OPENCODE_API_KEY").FontSize(12).TextColor(pal.Muted)
+				return
+			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(fieldGap).Children(func() {
 				settingsLabel(c, pal, "API Key").Tooltip("Stored in " + secretStoreName())
-				if p.apiKey == "" && p.envKeyPresent {
-					ui.Box(c).Padding(2, 6).Radius(6).Background(pal.GreenBadge.Alpha(0.12)).Children(func() {
-						ui.Text(c, "env").FontSize(12).FontWeight(500).TextColor(pal.GreenBadge).Tooltip("Using OPENCODE_API_KEY")
-					})
-				}
 			})
 			c.Key("set:apikey")
 			ui.Row(c).FillWidth().Gap(fieldGap).AlignItems(ui.Center).Children(func() {

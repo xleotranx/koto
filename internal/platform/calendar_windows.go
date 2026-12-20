@@ -40,47 +40,47 @@ func buildICS(title string, start, end, now time.Time, notes string) string {
 	return b.String()
 }
 
-func (b *windowsBridge) CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) error {
+func (b *windowsBridge) CreateCalendarEvent(ctx context.Context, title, startISO, endISO, notes string) (CalendarResult, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return CalendarPending, err
 	}
 	start, err := parseCalendarDateTime(startISO)
 	if err != nil {
-		return err
+		return CalendarPending, err
 	}
 	end, err := parseCalendarDateTime(endISO)
 	if err != nil {
-		return err
+		return CalendarPending, err
 	}
 	if strings.TrimSpace(title) == "" {
-		return fmt.Errorf("calendar: title is required")
+		return CalendarPending, fmt.Errorf("calendar: title is required")
 	}
 
 	ics := buildICS(title, start, end, time.Now(), notes)
 	f, err := os.CreateTemp("", "koto-event-*.ics")
 	if err != nil {
-		return fmt.Errorf("calendar: %w", err)
+		return CalendarPending, fmt.Errorf("calendar: %w", err)
 	}
 	path := f.Name()
 	if _, err := f.WriteString(ics); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return fmt.Errorf("calendar: %w", err)
+		return CalendarPending, fmt.Errorf("calendar: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(path)
-		return fmt.Errorf("calendar: %w", err)
+		return CalendarPending, fmt.Errorf("calendar: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
 		_ = os.Remove(path)
-		return err
+		return CalendarPending, err
 	}
 
 	r, _, callErr := procShellExecuteW.Call(0, uintptr(unsafe.Pointer(u16Ptr("open"))), uintptr(unsafe.Pointer(u16Ptr(path))), 0, 0, swShowNormal)
 	if r <= 32 {
 		_ = os.Remove(path)
-		return fmt.Errorf("calendar: couldn't open event file (%v)", callErr)
+		return CalendarPending, fmt.Errorf("calendar: couldn't open event file (%v)", callErr)
 	}
-	return nil
+	return CalendarImportOpened, nil
 }
