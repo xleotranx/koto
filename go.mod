@@ -7,6 +7,7 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/Pi-in-Go/PiG v0.9.5
 	github.com/egoist/mygo v0.11.1
+	github.com/xleotranx/hako v0.0.0-20261217085717-1c52aa9c0728
 	github.com/xleotranx/wada-kit v0.6.0
 	modernc.org/sqlite v1.64.0
 )

@@ -48,6 +48,12 @@ linters:
             - "koto/internal/contract"
             - "koto/internal/llm"
             - "koto/internal/magicink"
+        widgetdata:
+          files: ["**/internal/widgetdata/**/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "koto/internal/contract"
         platform:
           files: ["**/internal/platform/**/*.go", "!$test"]
           list-mode: strict
@@ -60,6 +66,7 @@ linters:
           allow:
             - "$gostd"
             - "github.com/egoist/mygo"
+            - "github.com/xleotranx/hako"
             - "github.com/xleotranx/wada-kit/kernel"
             - "github.com/xleotranx/wada-kit/contract"
             - "github.com/xleotranx/wada-kit/native"
@@ -70,3 +77,4 @@ linters:
             - "koto/internal/detect"
             - "koto/internal/magicink"
             - "koto/internal/platform"
+            - "koto/internal/widgetdata"

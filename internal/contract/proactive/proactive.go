@@ -72,15 +72,16 @@ type CalendarDraft struct {
 
 // Suggestion is a proactive action recommendation surfaced for the current context.
 type Suggestion struct {
-	ActionID string
-	Title    string
-	Subtitle string
-	Badge    string
-	Kind     ActionKind
-	Score    int
-	FilePath string
-	FileLine int
-	RunLocal func(ctx context.Context, sel SelectionContext) (string, error)
+	ActionID      string
+	Title         string
+	Subtitle      string
+	Badge         string
+	InlinePreview string // short 0 ms answer shown directly inside the floating pill
+	Kind          ActionKind
+	Score         int
+	FilePath      string
+	FileLine      int
+	RunLocal      func(ctx context.Context, sel SelectionContext) (string, error)
 }
 
 // Detector inspects a selection context in <1ms and returns ranked suggestions.

@@ -144,7 +144,8 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 				iconButton(c, pal, "Stop", iconStop(), native.ButtonSecondary, p.cancelWorkbenchRun)
 				return
 			}
-			if len(p.conversation) > 0 && p.outputErr == "" {
+			canRefine := len(p.conversation) > 0 || (p.wbFormat == "openui" && p.wbApp != nil && p.wbWidget != "")
+			if canRefine && p.outputErr == "" {
 				c.Key("wb-followup")
 				followInput := ui.TextInputBase(c, &p.followupDraft).
 					Width(0).Grow(1).Height(28).FontSize(13).TextColor(pal.Text).
@@ -194,7 +195,7 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 		if !p.running && !followFocused {
 			if c.Shortcut(0, ui.KeyD) && len(p.diffSpans) > 0 && p.activeKind != proactive.ActionMagicInk && p.activeKind != proactive.ActionLocal {
 				p.showDiff = !p.showDiff
-			} else if c.Shortcut(0, ui.KeyR) && len(p.conversation) > 0 && p.outputErr == "" {
+			} else if c.Shortcut(0, ui.KeyR) && (len(p.conversation) > 0 || (p.wbFormat == "openui" && p.wbApp != nil && p.wbWidget != "")) && p.outputErr == "" {
 				p.focusRefine = true
 			} else if c.Shortcut(0, ui.KeyEnter) {
 				p.applyOutcomePrimary()
@@ -204,7 +205,7 @@ func (p *Plugin) outcomeView(c *ui.Context, pal native.Palette) {
 }
 
 func (p *Plugin) hasOutcome() bool {
-	return p.running || p.outputText != "" || p.outputErr != "" || p.hasCalendar || p.wbWebViewHTML != ""
+	return p.running || p.outputText != "" || p.outputErr != "" || p.hasCalendar || p.wbWebViewHTML != "" || p.wbApp != nil
 }
 
 func (p *Plugin) showTab(tab workbenchTab) {

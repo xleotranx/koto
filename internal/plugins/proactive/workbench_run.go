@@ -34,6 +34,10 @@ func (p *Plugin) setSourceForSelection(sel proactive.SelectionContext) {
 }
 
 func (p *Plugin) runQuickAction(qa quickAction) {
+	if qa.DeskWidgetID != "" {
+		p.feedSelectionToWidget(qa.DeskWidgetID, p.selection)
+		return
+	}
 	if qa.Suggestion != nil {
 		p.runWorkbenchSuggestion(*qa.Suggestion)
 		return
@@ -134,7 +138,17 @@ func (p *Plugin) resetWorkbenchOutcome() {
 	p.wbWebViewHTML = ""
 	p.wbWidget = ""
 	p.wbState = ""
+	p.wbFormat = ""
+	p.wbApp = nil
+	p.wbAppHeight = 0
+	if p.wbHost != nil {
+		p.wbHost.dispose()
+		p.wbHost = nil
+	}
 	p.deskTarget = ""
+	p.deskFolderDraft = ""
+	p.deskFileDraft = ""
+	p.deskWatchDraft = false
 	p.conversation = nil
 	p.followupDraft = ""
 }
@@ -162,6 +176,10 @@ func (p *Plugin) runWorkbenchAction(act proactive.Action) {
 	appName := p.sourceAppName()
 	if act.Kind == proactive.ActionAgent {
 		p.runWorkbenchAgent(scope, act, text, appName)
+		return
+	}
+	if isOpenUIAction(act) {
+		p.runWorkbenchOpenUI(scope, act, text, appName)
 		return
 	}
 
@@ -289,7 +307,14 @@ func (p *Plugin) runWorkbenchAgent(scope *kernel.Scope, act proactive.Action, te
 
 func (p *Plugin) runWorkbenchFollowup(instruction string) {
 	q := strings.TrimSpace(instruction)
-	if q == "" || len(p.conversation) == 0 {
+	if q == "" {
+		return
+	}
+	if p.wbFormat == "openui" && p.wbApp != nil && strings.TrimSpace(p.wbWidget) != "" {
+		p.runWorkbenchOpenUIFollowup(q)
+		return
+	}
+	if len(p.conversation) == 0 {
 		return
 	}
 	p.cancelWorkbenchRun()

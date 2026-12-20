@@ -22,12 +22,14 @@ const (
 )
 
 type quickAction struct {
-	ID         string
-	Label      string
-	Icon       string
-	IsAI       bool
-	Suggestion *proactive.Suggestion
-	Action     *proactive.Action
+	ID           string
+	Label        string
+	Icon         string
+	IsAI         bool
+	InlineCopy   bool
+	DeskWidgetID string
+	Suggestion   *proactive.Suggestion
+	Action       *proactive.Action
 }
 
 func shortSuggestionLabel(s proactive.Suggestion) string {
@@ -85,10 +87,15 @@ func (p *Plugin) suggestionToQuickAction(s proactive.Suggestion) quickAction {
 		Icon:       suggestionIcon(s),
 		Suggestion: &sCopy,
 	}
+	if preview := strings.TrimSpace(s.InlinePreview); preview != "" {
+		qa.Label = preview
+		qa.InlineCopy = true
+		qa.Icon = "copy"
+	}
 	if act, ok := p.findAction(s.ActionID); ok {
 		actCopy := act
 		qa.Action = &actCopy
-		if act.Icon != "" {
+		if act.Icon != "" && !qa.InlineCopy {
 			qa.Icon = act.Icon
 		}
 	}
@@ -180,6 +187,23 @@ func (p *Plugin) buildDropdownItems(sugs []proactive.Suggestion, primaryID, aiPi
 		}
 		items = append(items, actionToQuickAction(a, false))
 		seen[a.ID] = true
+	}
+
+	added := 0
+	for _, d := range p.desk {
+		if d.Format != "openui" || d.app == nil {
+			continue
+		}
+		items = append(items, quickAction{
+			ID:           "feed:" + d.ID,
+			Label:        "Add to " + d.Title,
+			Icon:         "pin",
+			DeskWidgetID: d.ID,
+		})
+		added++
+		if added >= 3 {
+			break
+		}
 	}
 	return items
 }

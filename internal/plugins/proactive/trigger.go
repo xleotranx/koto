@@ -19,7 +19,7 @@ import (
 const (
 	pillHeight    = 32
 	pillGap       = 14
-	pillMaxLabel  = 180
+	pillMaxLabel  = 220
 	dropWidth     = 248
 	dropMaxHeight = 380
 )
@@ -419,6 +419,26 @@ func (p *Plugin) runPillChoice(qa quickAction) {
 	pt := p.triggerPt
 	p.hideTriggerWindowsOnly()
 
+	if qa.DeskWidgetID != "" {
+		p.endSelection()
+		p.feedSelectionToWidget(qa.DeskWidgetID, sel)
+		return
+	}
+
+	if qa.InlineCopy && qa.Suggestion != nil && qa.Suggestion.RunLocal != nil {
+		s := *qa.Suggestion
+		res, err := s.RunLocal(context.Background(), sel)
+		if err == nil {
+			if err := p.host.Copy(res); err != nil {
+				p.host.Toast(ui.Toast{Title: "Couldn't copy", Description: err.Error(), Type: native.ToastError})
+			} else {
+				p.host.Toast(ui.Toast{Title: "Copied " + res, Type: native.ToastSuccess})
+			}
+			p.endSelection()
+			return
+		}
+	}
+
 	if qa.Suggestion != nil && qa.Suggestion.Kind == proactive.ActionOS && qa.Suggestion.FilePath != "" {
 		s := *qa.Suggestion
 		p.endSelection()
@@ -522,7 +542,11 @@ func (p *Plugin) pillView(c *ui.Context) {
 				if qa.IsAI {
 					ico = iconSparkles()
 				}
-				ui.Icon(c, ico).Width(icon).Height(icon).Shrink(0).TextColor(pal.Orange)
+				icoColor := pal.Orange
+				if qa.InlineCopy {
+					icoColor = pal.GreenBadge
+				}
+				ui.Icon(c, ico).Width(icon).Height(icon).Shrink(0).TextColor(icoColor)
 				ui.Text(c, qa.Label).FontSize(12).FontWeight(500).TextColor(pal.Text).Width(float32(labelW)).SingleLine()
 			})
 		})

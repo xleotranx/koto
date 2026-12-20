@@ -187,6 +187,67 @@ func TestOpenAddsWidgetsToAnOlderDatabase(t *testing.T) {
 	}
 }
 
+func TestWidgetV4MigrationAndFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "koto.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a v3 database with a legacy widgets table lacking format/folder/data_file/watch.
+	if _, err := s.db.Exec(`DROP TABLE widgets;
+		CREATE TABLE widgets (
+			seq INTEGER PRIMARY KEY,
+			id TEXT NOT NULL UNIQUE,
+			title TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL,
+			input_text TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL DEFAULT '',
+			x INTEGER NOT NULL, y INTEGER NOT NULL,
+			w INTEGER NOT NULL, h INTEGER NOT NULL,
+			floating INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO widgets (id, title, source, x, y, w, h) VALUES ('legacy', 'Legacy', '<b>hi</b>', 10, 20, 300, 200);
+		PRAGMA user_version = 3;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	if err := s.SaveWidget(Widget{
+		ID:       "oui-1",
+		Title:    "Tasks",
+		Source:   `root = App("Tasks", [])`,
+		Input:    "buy milk",
+		State:    `{"tasks":[]}`,
+		Format:   "openui",
+		Folder:   `/tmp/inbox`,
+		DataFile: `/tmp/todo.md`,
+		Watch:    true,
+		Bounds:   proactive.DesktopBounds{X: 30, Y: 40, W: 340, H: 280},
+	}); err != nil {
+		t.Fatalf("SaveWidget: %v", err)
+	}
+
+	got, err := s.ListWidgets()
+	if err != nil {
+		t.Fatalf("ListWidgets: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(ListWidgets) = %d, want 2", len(got))
+	}
+	if got[0].ID != "legacy" || got[0].Format != "html" || got[0].Watch {
+		t.Fatalf("legacy widget = %+v", got[0])
+	}
+	if got[1].ID != "oui-1" || got[1].Format != "openui" || got[1].Folder != "/tmp/inbox" || got[1].DataFile != "/tmp/todo.md" || !got[1].Watch {
+		t.Fatalf("openui widget = %+v", got[1])
+	}
+}
+
 func TestReorderActions(t *testing.T) {
 	s, err := Open(":memory:")
 	if err != nil {

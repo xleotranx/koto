@@ -57,7 +57,7 @@ func newDeskRig(t *testing.T) (*rig, *[]*fakeDeskWindow) {
 	}
 	r.host.Web = func(int) *kittest.WebView { return &kittest.WebView{EvalFunc: reporting(`{"n":"1"}`, 0)} }
 	r.inputText = "move the design review"
-	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.runWorkbenchAction(r.action(t, "magic-diagram"))
 	r.h.Flush()
 	r.clickPanel(t, "Pin to Desktop")
 	if len(*wins) != 1 || !(*wins)[0].visible {
@@ -178,10 +178,10 @@ func TestDesktopWidgetControls(t *testing.T) {
 
 func TestDesktopIsLimited(t *testing.T) {
 	r, wins := newDeskRig(t)
-	for range maxDesktopWidgets {
+	for range maxWebViewWidgets {
 		r.clickPanel(t, "Pin to Desktop")
 	}
-	if len(*wins) != maxDesktopWidgets || !slices.Contains(r.host.Toasts, "The desktop is full") {
+	if len(*wins) != maxWebViewWidgets || !slices.Contains(r.host.Toasts, "The desktop is full") {
 		t.Fatalf("%d windows, toasts = %q", len(*wins), r.host.Toasts)
 	}
 }
@@ -203,7 +203,7 @@ func TestANewWidgetLeavesTheRefinedOneAlone(t *testing.T) {
 		t.Fatal("nothing to refine")
 	}
 	r.answer.Store("<style></style><b>Other</b>")
-	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.runWorkbenchAction(r.action(t, "magic-diagram"))
 	r.h.Flush()
 	r.clickPanel(t, "Pin to Desktop")
 	if len(*wins) != 2 || d.Source != testWidget {

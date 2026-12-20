@@ -50,6 +50,9 @@ func Suggest(sel proactive.SelectionContext) []proactive.Suggestion {
 
 	var out []proactive.Suggestion
 
+	// 0. Inline 0 ms answers (Unix timestamp, timezone, units, hex color, math)
+	out = append(out, inlineSuggestions(text)...)
+
 	// 1. JSON Format / Minify (0ms deterministic)
 	if isJSON(text) {
 		out = append(out,
@@ -226,7 +229,7 @@ func isJSON(s string) bool {
 		return false
 	}
 	first, last := s[0], s[len(s)-1]
-	if !((first == '{' && last == '}') || (first == '[' && last == ']')) {
+	if (first != '{' || last != '}') && (first != '[' || last != ']') {
 		return false
 	}
 	return validJSONString(s)

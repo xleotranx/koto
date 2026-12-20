@@ -13,6 +13,7 @@ import (
 	"koto/internal/magicink"
 	"koto/internal/store"
 
+	"github.com/xleotranx/hako/miniapp"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/native"
 
@@ -57,7 +58,7 @@ func (p *Plugin) currentOutput() panelOutput {
 		hasWidget: p.wbWebViewHTML != "", webView: p.wbWebView, markdown: &p.wbMarkdownOpts,
 		hasCalendar: p.hasCalendar, calendarDraft: p.calendarDraft, calendarSaved: p.calendarSaved, calendarErr: p.calendarErr, confirm: p.confirmWorkbenchCalendar,
 		widget: p.wbWidget, input: p.inputText, state: p.wbState, deskTarget: p.deskTarget,
-		canRefine: len(p.conversation) > 0, followupDraft: &p.followupDraft, refine: p.runWorkbenchFollowup, copy: p.copyCanvasText,
+		canRefine: len(p.conversation) > 0 || (p.wbFormat == "openui" && p.wbApp != nil && p.wbWidget != ""), followupDraft: &p.followupDraft, refine: p.runWorkbenchFollowup, copy: p.copyCanvasText,
 	}
 }
 
@@ -106,7 +107,8 @@ func (p *Plugin) renderOutcomeHeader(c *ui.Context, pal native.Palette) {
 		}
 		ui.Spacer(c)
 
-		if p.openDesk != nil && !out.running && out.webView != nil && out.widget != "" {
+		canOpenUI := p.wbFormat == "openui" && p.wbApp != nil && !p.wbApp.Empty()
+		if p.openDesk != nil && !out.running && (canOpenUI || (out.webView != nil && out.widget != "")) {
 			c.Key("wb-desktop")
 			label := "Pin to Desktop"
 			if slices.ContainsFunc(p.desk, func(d *deskWidget) bool { return d.ID == out.deskTarget }) {
@@ -152,7 +154,46 @@ func (p *Plugin) renderOutcomeBody(c *ui.Context, pal native.Palette) {
 			return
 		}
 
-		if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget {
+		if kind == proactive.ActionMagicInk && p.wbFormat == "openui" && p.wbApp != nil {
+			h := min(max(p.wbAppHeight, 220), 420)
+			if p.wbApp.Empty() && out.running {
+				ui.Row(c).FillWidth().Padding(24, 0).Center().Gap(8).Children(func() {
+					ui.Spinner(c)
+					ui.Text(c, "Designing widget…").FontSize(13).TextColor(pal.Muted)
+				})
+			} else {
+				c.Key("wb-openui")
+				ui.Box(c).FillWidth().Height(h).Children(func() {
+					p.wbApp.View(c, func(measured float32) {
+						if measured > 0 {
+							p.wbAppHeight = measured
+						}
+					})
+				})
+			}
+			if p.deskTarget != "" {
+				c.Key("wb-desk-data")
+				ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Radius(10).Background(pal.DetailBg).Border(1, pal.Hairline).Children(func() {
+					ui.Text(c, "Local Data Binding").FontSize(11.5).FontWeight(600).TextColor(pal.Muted)
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						c.Key("wb-desk-folder")
+						native.TextBox(c, &p.deskFolderDraft, native.TextBoxOptions{}).Width(0).Grow(1).Height(28).Placeholder("Folder path (optional)")
+						c.Key("wb-desk-folder-browse")
+						native.Button(c, "Browse…", native.ButtonSecondary).Height(28).OnClick(func() { p.pickDeskBinding(true) })
+					})
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						c.Key("wb-desk-file")
+						native.TextBox(c, &p.deskFileDraft, native.TextBoxOptions{}).Width(0).Grow(1).Height(28).Placeholder("CSV / TSV / JSON / MD file (optional)")
+						c.Key("wb-desk-file-browse")
+						native.Button(c, "Browse…", native.ButtonSecondary).Height(28).OnClick(func() { p.pickDeskBinding(false) })
+					})
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Switch(c, &p.deskWatchDraft).Label("Watch for file changes")
+						ui.Text(c, "Watch for file changes (every 5s)").FontSize(12).TextColor(pal.Text)
+					})
+				})
+			}
+		} else if kind == proactive.ActionMagicInk && out.webView != nil && out.hasWidget {
 			c.Key("wb-magicink-wv")
 			out.webView.Show(c).FillWidth().Height(300)
 			if out.outputText != "" && out.outputText != out.widget { // the agent's words, or its rewrite
@@ -398,11 +439,23 @@ func (p *Plugin) renderHistoryRow(c *ui.Context, pal native.Palette, e store.His
 				p.activeKind = e.Kind
 				if e.Kind == proactive.ActionMagicInk {
 					act, _ := p.findAction(e.ActionID)
-					widget := magicink.ExtractWidget(e.OutputText)
-					if act.Kind != proactive.ActionAgent { // whose words stay with it
-						p.outputText = widget
+					if isOpenUISource(e.OutputText) {
+						p.wbFormat = "openui"
+						p.wbWidget = e.OutputText
+						p.wbState = ""
+						p.wbAppHeight = 0
+						p.wbApp = miniapp.New(p.newWorkbenchHost(), nil)
+						p.wbApp.SetProgram(e.OutputText, false)
+						if title := p.wbApp.Title(); title != "" {
+							p.activeTitle = title
+						}
+					} else {
+						widget := magicink.ExtractWidget(e.OutputText)
+						if act.Kind != proactive.ActionAgent { // whose words stay with it
+							p.outputText = widget
+						}
+						p.renderWorkbenchMagicInk(act.PresetID, widget, "")
 					}
-					p.renderWorkbenchMagicInk(act.PresetID, widget, "")
 				}
 				p.lastInputHash = ""
 				p.activeTab = tabRun

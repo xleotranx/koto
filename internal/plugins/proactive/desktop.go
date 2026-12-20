@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"koto/internal/llm"
 	"koto/internal/magicink"
 	"koto/internal/store"
+	"koto/internal/widgetdata"
 
+	"github.com/xleotranx/hako/miniapp"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
@@ -22,22 +25,29 @@ import (
 )
 
 const (
-	maxDesktopWidgets = 8 // each has a web page of its own in memory
+	maxDesktopWidgets = 24 // native OpenUI widgets are lightweight
+	maxWebViewWidgets = 8  // legacy HTML widgets each own a WebView
 	deskWidth         = 340
 	deskBar           = 30
 	deskMaxHeight     = 640
 	deskSaveDelay     = 400 * time.Millisecond
+	deskWatchInterval = 5 * time.Second
 )
 
 // deskWidget is a widget on the desktop.
 type deskWidget struct {
 	store.Widget
-	win       proactive.DesktopWindow
-	dark      bool // how its page was drawn
-	fit       bool // takes the height its page reports next
-	moved     bool // its place is not saved yet
-	saveTask  kernel.Task
-	stateTask kernel.Task
+	win        proactive.DesktopWindow
+	app        *miniapp.App
+	host       *widgetHost
+	watchScope *kernel.Scope
+	watchFP    string
+	revision   string
+	dark       bool // how its page was drawn
+	fit        bool // takes the height its page reports next
+	moved      bool // its place is not saved yet
+	saveTask   kernel.Task
+	stateTask  kernel.Task
 }
 
 // restoreDesktop puts the pinned widgets back where they were.
@@ -61,20 +71,75 @@ func (p *Plugin) deskError(title string, err error) {
 }
 
 func (p *Plugin) openDeskWidget(w store.Widget, fit bool) error {
+	if w.Format == "" {
+		if isOpenUISource(w.Source) {
+			w.Format = "openui"
+		} else {
+			w.Format = "html"
+		}
+	}
 	d := &deskWidget{Widget: w, fit: fit}
 	win, err := p.openDesk(w.Title, w.Bounds, func(c *ui.Context) { p.deskView(c, d) })
 	if err != nil {
 		return err
 	}
 	d.win = win
-	win.Web().OnChange(func() { p.ctx.Post(func() { p.readDeskPage(d) }) })
 	win.OnMove(func() { p.deskMoved(d) })
 	p.desk = append(p.desk, d)
-	p.loadDeskPage(d)
+	if w.Format == "openui" {
+		d.host = p.newDeskHost(d)
+		d.app = miniapp.New(d.host, decodeWidgetState(w.State))
+		d.app.SetProgram(w.Source, false)
+		p.startDeskWatcher(d)
+	} else {
+		win.Web().OnChange(func() { p.ctx.Post(func() { p.readDeskPage(d) }) })
+		p.loadDeskPage(d)
+	}
 	if p.setDesk.Get() {
 		p.showDeskWidget(d)
 	}
 	return nil
+}
+
+func (p *Plugin) startDeskWatcher(d *deskWidget) {
+	if d.watchScope != nil {
+		d.watchScope.Dispose()
+		d.watchScope = nil
+	}
+	if !d.Watch || (strings.TrimSpace(d.Folder) == "" && strings.TrimSpace(d.DataFile) == "") {
+		return
+	}
+	binding := widgetdata.Binding{Folder: d.Folder, DataFile: d.DataFile}
+	if fp, err := widgetdata.Fingerprint(binding); err == nil {
+		d.watchFP = fp
+	}
+	scope := p.ctx.NewScope()
+	d.watchScope = scope
+	scope.Spawn(func(ctx context.Context) {
+		ticker := time.NewTicker(deskWatchInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				fp, err := widgetdata.Fingerprint(binding)
+				if err != nil || fp == "" {
+					continue
+				}
+				scope.Post(func() {
+					if !slices.Contains(p.desk, d) || d.app == nil || fp == d.watchFP {
+						return
+					}
+					d.watchFP = fp
+					d.app.Refresh()
+					if d.win != nil {
+						d.win.Invalidate()
+					}
+				})
+			}
+		}
+	})
 }
 
 func (p *Plugin) showDeskWidget(d *deskWidget) {
@@ -214,15 +279,78 @@ func clampToDisplay(x, y, w, h int) (int, int) {
 func (p *Plugin) closeDesktop() {
 	for _, d := range p.desk {
 		p.saveDeskPlace(d)
+		if d.watchScope != nil {
+			d.watchScope.Dispose()
+			d.watchScope = nil
+		}
+		if d.host != nil {
+			d.host.dispose()
+			d.host = nil
+		}
 		d.win.Close()
 	}
 	p.desk = nil
 }
 
-// pinWidget puts a widget on the desktop, as the user left it in web, or in its
-// earlier versions, which left state. target is the desktop widget that was
-// opened for refining, which it replaces.
+func (p *Plugin) countWebViewWidgets() int {
+	n := 0
+	for _, d := range p.desk {
+		if d.Format != "openui" {
+			n++
+		}
+	}
+	return n
+}
+
+// pinWidget puts a widget on the desktop, as the user left it in web or wbApp,
+// or in its earlier versions, which left state. target is the desktop widget
+// that was opened for refining, which it replaces.
 func (p *Plugin) pinWidget(title, source, input, state, target string, web shell.WebView) {
+	if p.wbFormat == "openui" && p.wbApp != nil {
+		if latest := encodeWidgetState(p.wbApp.State()); latest != "" {
+			state = latest
+		}
+		i := slices.IndexFunc(p.desk, func(d *deskWidget) bool { return d.ID == target })
+		if i < 0 && len(p.desk) >= maxDesktopWidgets {
+			p.host.Toast(ui.Toast{Title: "The desktop is full", Description: fmt.Sprintf("Remove one of its %d widgets first.", maxDesktopWidgets), Type: native.ToastError})
+			return
+		}
+		folder := strings.TrimSpace(p.deskFolderDraft)
+		dataFile := strings.TrimSpace(p.deskFileDraft)
+		watch := p.deskWatchDraft
+		if i >= 0 {
+			d := p.desk[i]
+			d.Title, d.Source, d.Format, d.fit = title, source, "openui", true
+			d.Folder, d.DataFile, d.Watch = folder, dataFile, watch
+			if state != "" {
+				d.State = state
+			}
+			if d.host == nil {
+				d.host = p.newDeskHost(d)
+			}
+			d.app = miniapp.New(d.host, decodeWidgetState(d.State))
+			d.app.SetProgram(source, false)
+			p.startDeskWatcher(d)
+			p.saveDeskWidget(d)
+			p.setDeskVisible(true)
+			p.host.Toast(ui.Toast{Title: "Desktop widget updated", Description: d.Title, Type: native.ToastSuccess})
+			return
+		}
+		w := store.Widget{
+			ID: fmt.Sprintf("w-%d", time.Now().UnixNano()), Title: title, Source: source, Input: input, State: state,
+			Format: "openui", Folder: folder, DataFile: dataFile, Watch: watch,
+			Bounds: p.nextDeskPlace(),
+		}
+		if err := p.openDeskWidget(w, true); err != nil {
+			p.deskError("Couldn't pin "+title, err)
+			return
+		}
+		p.saveDeskWidget(p.desk[len(p.desk)-1])
+		p.setDeskVisible(true)
+		p.host.Toast(ui.Toast{Title: "Pinned to the desktop", Description: title, Type: native.ToastSuccess})
+		return
+	}
+
 	if p.pinTask.Running() {
 		return
 	}
@@ -233,13 +361,13 @@ func (p *Plugin) pinWidget(title, source, input, state, target string, web shell
 			state = latest
 		}
 		i := slices.IndexFunc(p.desk, func(d *deskWidget) bool { return d.ID == target })
-		if i < 0 && len(p.desk) >= maxDesktopWidgets {
-			p.host.Toast(ui.Toast{Title: "The desktop is full", Description: fmt.Sprintf("Remove one of its %d widgets first.", maxDesktopWidgets), Type: native.ToastError})
+		if i < 0 && p.countWebViewWidgets() >= maxWebViewWidgets {
+			p.host.Toast(ui.Toast{Title: "The desktop is full", Description: fmt.Sprintf("Remove one of its %d HTML widgets first.", maxWebViewWidgets), Type: native.ToastError})
 			return
 		}
 		if i >= 0 {
 			d := p.desk[i]
-			d.Source, d.fit = source, true
+			d.Source, d.Format, d.fit = source, "html", true
 			if state != "" {
 				d.State = state
 			}
@@ -251,6 +379,7 @@ func (p *Plugin) pinWidget(title, source, input, state, target string, web shell
 		}
 		w := store.Widget{
 			ID: fmt.Sprintf("w-%d", time.Now().UnixNano()), Title: title, Source: source, Input: input, State: state,
+			Format: "html",
 			Bounds: p.nextDeskPlace(),
 		}
 		if err := p.openDeskWidget(w, true); err != nil {
@@ -302,8 +431,64 @@ func (p *Plugin) floatDeskWidget(d *deskWidget) {
 	d.win.Invalidate()
 }
 
+func (p *Plugin) pickDeskBinding(folder bool) {
+	opts := mygo.OpenDialogOptions{
+		Directory: folder,
+		Title:     "Choose a folder to watch",
+	}
+	if !folder {
+		opts.Title = "Choose a data file"
+		opts.Filters = []mygo.FileFilter{{Name: "Data files", Extensions: []string{"csv", "tsv", "json", "md", "markdown"}}}
+	}
+	openFn := mygo.Dialog.Open
+	if p.openDialog != nil {
+		openFn = p.openDialog
+	}
+	kernel.Go(p.ctx, &p.pickTask, func(context.Context) ([]string, error) {
+		return openFn(opts)
+	}, func(paths []string, err error) {
+		if err != nil {
+			p.deskError("Couldn't open picker", err)
+			return
+		}
+		if len(paths) == 0 {
+			return
+		}
+		if folder {
+			p.deskFolderDraft = paths[0]
+		} else {
+			p.deskFileDraft = paths[0]
+		}
+	})
+}
+
+func (p *Plugin) openDeskData(d *deskWidget) {
+	target := strings.TrimSpace(d.DataFile)
+	if target == "" {
+		target = strings.TrimSpace(d.Folder)
+	}
+	if target == "" {
+		return
+	}
+	kernel.Go(p.ctx, &p.openTask, func(context.Context) (struct{}, error) {
+		return struct{}{}, p.bridge.OpenPath(target, 0)
+	}, func(_ struct{}, err error) {
+		if err != nil {
+			p.deskError("Couldn't open data", err)
+		}
+	})
+}
+
 func (p *Plugin) removeDeskWidget(d *deskWidget) {
 	p.desk = slices.DeleteFunc(p.desk, func(o *deskWidget) bool { return o == d })
+	if d.watchScope != nil {
+		d.watchScope.Dispose()
+		d.watchScope = nil
+	}
+	if d.host != nil {
+		d.host.dispose()
+		d.host = nil
+	}
 	if err := p.db.DeleteWidget(d.ID); err != nil {
 		p.deskError("Couldn't remove "+d.Title, err)
 	}
@@ -323,6 +508,25 @@ func (p *Plugin) refineDeskWidget(d *deskWidget) {
 	p.outputText = d.Source
 	p.viewSource = false
 	p.deskTarget = d.ID
+	p.deskFolderDraft = d.Folder
+	p.deskFileDraft = d.DataFile
+	p.deskWatchDraft = d.Watch
+	if d.Format == "openui" {
+		state := d.State
+		if d.app != nil {
+			if s := encodeWidgetState(d.app.State()); s != "" {
+				state = s
+			}
+		}
+		p.wbFormat = "openui"
+		p.wbWidget = d.Source
+		p.wbState = state
+		p.wbAppHeight = 0
+		p.wbApp = miniapp.New(p.newWorkbenchHost(), decodeWidgetState(state))
+		p.wbApp.SetProgram(d.Source, false)
+		p.showTab(tabRun)
+		return
+	}
 	input := d.Input
 	if strings.TrimSpace(input) == "" {
 		input = d.Title
@@ -336,7 +540,7 @@ func (p *Plugin) refineDeskWidget(d *deskWidget) {
 
 func (p *Plugin) deskView(c *ui.Context, d *deskWidget) {
 	pal := p.applyFloatingTheme(c)
-	if d.dark != p.isDark() {
+	if d.app == nil && d.dark != p.isDark() {
 		d.dark = p.isDark()
 		p.ctx.Post(func() {
 			if slices.Contains(p.desk, d) {
@@ -352,6 +556,32 @@ func (p *Plugin) deskView(c *ui.Context, d *deskWidget) {
 			if !hovered {
 				return
 			}
+			if d.app != nil && (strings.TrimSpace(d.Folder) != "" || strings.TrimSpace(d.DataFile) != "") {
+				c.Key("desk:open-data")
+				iconButton(c, pal, "Open data", iconLink(), native.ButtonGhost, func() {
+					p.openDeskData(d)
+				})
+				c.Key("desk:refresh")
+				iconButton(c, pal, "Refresh", iconExpand(), native.ButtonGhost, func() {
+					d.app.Refresh()
+					if d.win != nil {
+						d.win.Invalidate()
+					}
+				})
+				c.Key("desk:watch")
+				watchLbl := "Watch files"
+				if d.Watch {
+					watchLbl = "Stop watching"
+				}
+				wBtn := iconButton(c, pal, watchLbl, iconZap(), native.ButtonGhost, func() {
+					d.Watch = !d.Watch
+					p.saveDeskWidget(d)
+					p.startDeskWatcher(d)
+				})
+				if d.Watch {
+					wBtn.TextColor(pal.Orange)
+				}
+			}
 			c.Key("desk:refine")
 			iconButton(c, pal, "Refine", iconPen(), native.ButtonGhost, func() { p.refineDeskWidget(d) })
 			c.Key("desk:float")
@@ -366,7 +596,24 @@ func (p *Plugin) deskView(c *ui.Context, d *deskWidget) {
 			c.Key("desk:remove")
 			iconButton(c, pal, "Remove", iconClose(), native.ButtonGhost, func() { p.removeDeskWidget(d) })
 		})
-		if d.win != nil { // the first frame may come before the window is returned
+		if d.app != nil {
+			c.Key("desk:openui")
+			ui.Box(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				d.app.View(c, func(h float32) {
+					if d.fit && h > 0 && d.win != nil {
+						d.fit = false
+						b := d.win.Bounds()
+						b.H = min(max(int(math.Ceil(float64(h)))+deskBar, 140), deskMaxHeight)
+						b.X, b.Y = clampToDisplay(b.X, b.Y, b.W, b.H)
+						p.ctx.Post(func() {
+							if slices.Contains(p.desk, d) && d.win != nil {
+								d.win.SetBounds(b)
+							}
+						})
+					}
+				})
+			})
+		} else if d.win != nil { // the first frame may come before the window is returned
 			c.Key("desk:web")
 			d.win.Web().Show(c).FillWidth().Grow(1).MinHeight(0)
 		}

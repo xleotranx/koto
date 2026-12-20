@@ -15,7 +15,8 @@ type desktopWindow struct {
 }
 
 // OpenDesktopWindow is a proactive.OpenDesktopWindow that makes panels, so that
-// a click in a widget leaves the app in front active.
+// a click in a widget leaves the app in front active. The WebView is created
+// lazily only when Web() is called, keeping native OpenUI widgets lightweight.
 func OpenDesktopWindow(title string, b proactive.DesktopBounds, view func(*ui.Context)) (proactive.DesktopWindow, error) {
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title: title, Width: b.W, Height: b.H, MinWidth: 220, MinHeight: 100,
@@ -23,21 +24,23 @@ func OpenDesktopWindow(title string, b proactive.DesktopBounds, view func(*ui.Co
 		DisableMinimize: true, DisableMaximize: true, DisableFullScreen: true,
 		Content: ui.View(view),
 	})
-	web, err := newWebPage(win)
-	if err != nil {
-		win.Destroy()
-		return nil, err
-	}
-	d := &desktopWindow{win: win, web: web}
+	d := &desktopWindow{win: win}
 	d.SetBounds(b)
 	return d, nil
 }
 
-func (d *desktopWindow) Web() shell.WebView { return d.web }
-func (d *desktopWindow) Show()              { d.win.ShowInactive() }
-func (d *desktopWindow) Hide()              { d.win.Hide() }
-func (d *desktopWindow) Handle() uintptr    { return d.win.NativeHandle() }
-func (d *desktopWindow) Invalidate()        { d.win.Invalidate() }
+func (d *desktopWindow) Web() shell.WebView {
+	if d.web == nil {
+		if web, err := newWebPage(d.win); err == nil {
+			d.web = web
+		}
+	}
+	return d.web
+}
+func (d *desktopWindow) Show()           { d.win.ShowInactive() }
+func (d *desktopWindow) Hide()           { d.win.Hide() }
+func (d *desktopWindow) Handle() uintptr { return d.win.NativeHandle() }
+func (d *desktopWindow) Invalidate()     { d.win.Invalidate() }
 
 func (d *desktopWindow) Bounds() proactive.DesktopBounds {
 	b := d.win.Bounds()
@@ -54,6 +57,9 @@ func (d *desktopWindow) OnMove(fn func()) {
 }
 
 func (d *desktopWindow) Close() {
-	d.web.Close()
+	if d.web != nil {
+		d.web.Close()
+		d.web = nil
+	}
 	d.win.Destroy()
 }

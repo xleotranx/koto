@@ -89,6 +89,8 @@ func actionIcon(name string) *ui.SVG {
 		return iconCalendar()
 	case "link":
 		return iconLink()
+	case "copy":
+		return iconCopy()
 	default:
 		return iconSparkles()
 	}

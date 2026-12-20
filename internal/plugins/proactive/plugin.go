@@ -30,6 +30,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/xleotranx/hako/miniapp"
 )
 
 const (
@@ -133,6 +134,8 @@ type Plugin struct {
 	testMsg         string
 	testTask        kernel.Task
 	secretTask      kernel.Task
+	ollamaTask      kernel.Task
+	ollamaProbeURL  string
 	customBaseDraft string
 	customModel     string
 	langADraft      string
@@ -219,10 +222,20 @@ type Plugin struct {
 	calendarErr    string
 	wbWebView      shell.WebView
 	wbWebViewHTML  string
-	wbWidget       string // the widget wbWebView shows, as the model wrote it
+	wbWidget       string // the widget wbWebView or wbApp shows, as the model wrote it
 	wbState        string // what the user did in the versions of wbWidget before this one, or ""
+	wbFormat       string // "openui" or "html"
+	wbApp          *miniapp.App
+	wbAppHeight    float32
+	wbHost         *widgetHost
 	deskTarget     string // the desktop widget being refined, or ""
-	wbMarkdownOpts markdown.Options
+	deskFolderDraft string
+	deskFileDraft   string
+	deskWatchDraft  bool
+	pickTask        kernel.Task
+	openDialog      func(mygo.OpenDialogOptions) ([]string, error) // optional test hook
+	clipRead        func() string                                  // optional test hook for clipboard.read
+	wbMarkdownOpts  markdown.Options
 
 	// Settings Quick Actions editor state
 	editing       bool
@@ -419,6 +432,10 @@ func (p *Plugin) cleanupRuntime() {
 	p.bridge.StopSpeaking()
 	p.closeTriggerSurfaces()
 	p.closeDesktop()
+	if p.wbHost != nil {
+		p.wbHost.dispose()
+		p.wbHost = nil
+	}
 	if p.wbWebView != nil {
 		p.wbWebView.Close()
 		p.wbWebView = nil
@@ -446,6 +463,10 @@ func (p *Plugin) loadSecretKeyAsync() {
 		if err == nil && key != "" && p.apiKey == "" {
 			p.apiKey = key
 			p.apiKeyDraft = key
+			return
+		}
+		if p.effectiveAPIKey() == "" {
+			p.autoDetectOllama()
 		}
 	})
 }

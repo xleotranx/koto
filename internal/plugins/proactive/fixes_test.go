@@ -68,11 +68,11 @@ func (r *rig) action(t *testing.T, id string) proactive.Action {
 func TestMagicInkUsesItsOwnPrompt(t *testing.T) {
 	r := newRig(t)
 	r.inputText = "text"
-	a := r.action(t, "magic-checklist")
+	a := r.action(t, "magic-diagram")
 	a.Prompt += " Answer in {{app}} style."
 	r.runWorkbenchAction(a)
 	r.h.Flush()
-	if body := r.lastBody.Load().(string); !strings.Contains(body, "Answer in Koto style.") || strings.Count(body, "Extract every actionable") != 1 {
+	if body := r.lastBody.Load().(string); !strings.Contains(body, "Answer in Koto style.") || strings.Count(body, "self-contained inline") != 1 {
 		t.Errorf("edited recipe sent %s", body)
 	}
 	_ = r.setLangA.Set("Japanese")

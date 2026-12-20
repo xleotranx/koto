@@ -44,7 +44,7 @@ func checkWidget(t *testing.T, name, output, want, doc string, kind proactive.Ac
 
 func TestOnlyTheWidgetShows(t *testing.T) {
 	for id, want := range map[string]string{
-		"magic-widget":    testWidget,
+		"magic-diagram":   testWidget,
 		"proactive-agent": widgetReply, // it may be an answer with an example in it
 	} {
 		r := newWidgetRig(t)
@@ -73,7 +73,7 @@ func TestOnlyTheWidgetShows(t *testing.T) {
 func TestWidgetFollowupAndHistory(t *testing.T) {
 	r := newWidgetRig(t)
 	r.inputText = "move the design review"
-	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.runWorkbenchAction(r.action(t, "magic-diagram"))
 	r.h.Flush()
 	r.runWorkbenchFollowup("bigger")
 	r.h.Flush()
@@ -168,7 +168,7 @@ func TestFollowupKeepsWhatTheUserDid(t *testing.T) {
 	const did, carried = `{"n":"5"}`, `{&#34;n&#34;:&#34;5&#34;}`
 	r := newWidgetRig(t)
 	r.inputText = "move the design review"
-	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.runWorkbenchAction(r.action(t, "magic-diagram"))
 	r.h.Flush()
 	web := r.host.WebViews[0]
 	for i, state := range []string{did, ""} {
@@ -179,7 +179,7 @@ func TestFollowupKeepsWhatTheUserDid(t *testing.T) {
 			t.Errorf("follow-up %d lost what the user did", i+1)
 		}
 	}
-	r.runWorkbenchAction(r.action(t, "magic-widget"))
+	r.runWorkbenchAction(r.action(t, "magic-diagram"))
 	r.h.Flush()
 	r.runWorkbenchFollowup("smaller")
 	r.h.Flush()

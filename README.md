@@ -8,9 +8,9 @@ Koto is a native desktop utility that turns the text you select into action — 
 
 ## Download
 
-[Download Koto 0.1.1 for Windows](https://github.com/xleotranx/koto/releases/download/v0.1.1/koto-setup-0.1.1-amd64.exe) — Windows 10/11 (64-bit), 9.7 MB
+[Download Koto 0.2.0 for Windows](https://github.com/xleotranx/koto/releases/download/v0.2.0/koto-setup-0.2.0-amd64.exe) — Windows 10/11 (64-bit)
 
-Bring your own AI key (OpenCode Go, OpenAI, OpenRouter, or a local Ollama model). Your key stays in Windows Credential Manager. Deterministic actions like JSON, links, Base64, and file paths run locally.
+Bring your own AI key (OpenCode Go, OpenAI, OpenRouter, or a local Ollama model — auto-detected when no key is set). Your key stays in Windows Credential Manager. Deterministic actions and inline pill answers run locally.
 
 macOS build is coming soon.
 
@@ -18,7 +18,7 @@ This build is unsigned, so Windows SmartScreen may ask you to confirm it (`More 
 
 ## Code signing policy
 
-Future releases are signed through [SignPath Foundation](https://signpath.org). Releases through 0.1.1 are unsigned.
+Future releases are signed through [SignPath Foundation](https://signpath.org). Releases through 0.2.0 are unsigned.
 
 - [Code signing policy](https://xleotranx.github.io/koto/code-signing.html)
 - [Privacy policy](https://xleotranx.github.io/koto/privacy.html)
@@ -26,8 +26,8 @@ Future releases are signed through [SignPath Foundation](https://signpath.org). 
 ## What it does
 
 - **Ghost Edit** — rewrite, shorten, or translate in place. Watch changes stream in with a word-level diff, then Replace safely.
-- **Living Actions** — 0 ms local transforms for JSON, URLs, JWT/Base64, and file paths, plus one-click Calendar events and file opening.
-- **Magic Ink** — turn notes or threads into a live checklist, sortable table, or diagram, and pin it to your desktop.
+- **Living Actions (0 ms)** — inline floating-pill answers (Unix timestamps, timezones, units/temperatures, hex colors, arithmetic) with 1-click copy, plus JSON, clean URLs, JWT/Base64, file paths, and 1-click Calendar events.
+- **Magic Ink 2.0** — live-streaming native desktop micro-apps (checklists, sortable tables, trackers, charts, and diagrams) powered by [Hako](https://github.com/xleotranx/hako). Pin widgets to your desktop, feed new selections from any app via **Add to Widget**, use native OS tools (Calendar, Open File, Speak, Clipboard), and bind/watch local folders or CSV/TSV/JSON/Markdown files.
 
 Select text anywhere to summon Koto's floating pill, or press `Ctrl+Shift+K` (`⌘⇧K` on macOS). Press `Ctrl+Shift+O` to scan the screen with OCR.
 

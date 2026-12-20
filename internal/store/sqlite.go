@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 3
+const currentSchemaVersion = 4
 
 // HistoryEntry records one completed proactive action run.
 type HistoryEntry struct {
@@ -89,6 +89,11 @@ func (s *Store) init() error {
 	}
 	if version < 3 {
 		if err := s.migrateV3(); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		if err := s.migrateV4(); err != nil {
 			return err
 		}
 	}
