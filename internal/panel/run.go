@@ -52,6 +52,7 @@ func Run(plugins func(*mygo.Window, func(int, int)) []kernel.Factory) {
 			Title: "Koto", Width: proactive.CompactPanelWidth, Height: 340, MinWidth: proactive.CompactPanelWidth, MinHeight: 160,
 			Panel: true, Frameless: true, Transparent: true, CornerRadius: 16,
 			AlwaysOnTop: true, DisableResize: false,
+			Hidden: mygo.App.WasOpenedAtLogin() && env("CAPTURE") == "",
 			Content: ui.View(func(c *ui.Context) {
 				if isPopup() {
 					// Clip wada-kit/shell's 40px top strip and 8px outer gutter so the
