@@ -16,7 +16,7 @@ import (
 
 const (
 	DefaultBaseURL = hakollm.DefaultBaseURL
-	DefaultModel   = hakollm.DefaultModel
+	DefaultModel   = "deepseek-v4.1-flash-fast"
 
 	testConnectionTimeout = 15 * time.Second
 )
